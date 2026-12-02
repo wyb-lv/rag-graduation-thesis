@@ -57,9 +57,9 @@ spring:
 server:
   port: 8080
 
-minio:
-  # Trong container ghi đè bằng MINIO_ENDPOINT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY. Bucket tự được tạo nếu chưa có
-  endpoint: http://localhost:9000
+seaweedfs:
+  # S3 gateway của SeaweedFS. Trong container ghi đè bằng SEAWEEDFS_ENDPOINT / _ACCESS_KEY / _SECRET_KEY. Bucket tự được tạo nếu chưa có
+  endpoint: http://localhost:8333
   access-key: file_service
   secret-key: file_service_secret
   bucket: documents
@@ -70,7 +70,7 @@ internal:
   token: ${INTERNAL_TOKEN:}
 
 reconcile:
-  # Quét định kỳ: tài liệu mất file trên MinIO thì xóa văn bản OCR + vector theo; vector không còn tài liệu thì xóa (xem DocumentReconciler)
+  # Quét định kỳ: tài liệu mất file trên SeaweedFS thì xóa văn bản OCR + vector theo; vector không còn tài liệu thì xóa (xem DocumentReconciler)
   initial-delay: PT30S
   interval: PT60S
 
