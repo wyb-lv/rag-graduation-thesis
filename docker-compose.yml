@@ -133,6 +133,26 @@ services:
       retries: 10
       start_period: 20s
 
+  # ── Công cụ quản trị DB (chỉ cho dev, chỉ loopback; MongoDB dùng Compass cài trên máy, xem cổng 27018) ──
+  # pgAdmin: http://localhost:5050, không đăng nhập (SERVER_MODE=False) nên TUYỆT ĐỐI không bỏ 127.0.0.1 ở cổng publish.
+  # Ba server Postgres được nạp sẵn từ servers.json (chỉ lần đầu, khi volume còn trống); mật khẩu nhập một lần rồi tick "Save password".
+  pgadmin:
+    image: dpage/pgadmin4:9.19.0
+    container_name: hsu-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com   # pgAdmin từ chối tên miền đặc biệt như .local
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    configs:
+      - source: pgadmin_servers
+        target: /pgadmin4/servers.json
+
   # ── Ứng dụng ─────────────────────────────────────────────────────────────────
   auth-service:
     build: ./auth-service
@@ -312,6 +332,15 @@ configs:
       max-num-seqs: ${OCR_VLM_MAX_SEQS:-16}
       max-num-batched-tokens: ${OCR_VLM_MAX_BATCHED_TOKENS:-131072}
 
+# Danh sách server nạp sẵn cho pgAdmin (host/cổng là trong mạng compose, không phải cổng publish ra máy host).
+  pgadmin_servers:
+    content: |
+      {"Servers": {
+        "1": {"Name": "auth_db", "Group": "HSU", "Host": "postgres-auth", "Port": 5432, "MaintenanceDB": "auth_db", "Username": "${AUTH_DB_USER:-postgres}", "SSLMode": "prefer"},
+        "2": {"Name": "account_db", "Group": "HSU", "Host": "postgres-account", "Port": 5432, "MaintenanceDB": "account_db", "Username": "${ACCOUNT_DB_USER:-postgres}", "SSLMode": "prefer"},
+        "3": {"Name": "file_service", "Group": "HSU", "Host": "postgres-file", "Port": 5432, "MaintenanceDB": "${POSTGRES_DB:-file_service}", "Username": "${POSTGRES_USER:-file_service}", "SSLMode": "prefer"}
+      }}
+
 # Tên volume giữ nguyên như các file compose cũ để không mất dữ liệu đã có.
 volumes:
   auth_postgres_data:
@@ -329,6 +358,8 @@ volumes:
     name: ${QDRANT_VOLUME:-hsu_qdrant_data}
   mongo_data:
     name: kltn_mongo_data
+  pgadmin_data:
+    name: kltn_pgadmin_data
   hf_cache:
     name: kltn_hf_cache
   groq_cache:
