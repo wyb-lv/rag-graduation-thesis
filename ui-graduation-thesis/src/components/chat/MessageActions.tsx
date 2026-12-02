@@ -142,7 +142,7 @@ export function MessageActions({ content = '' }: MessageActionsProps) {
   }
 
   return (
-    <div className="flex items-center gap-3 pt-1 text-[#8f8f8f]">
+    <div className="flex items-center gap-3 pt-1 text-muted">
       {/* Nút Phát / Dừng đọc câu trả lời (Luồng 3: POST /tts) */}
       <button
         aria-label={ttsState === 'idle' ? 'Đọc phản hồi' : 'Dừng đọc'}
@@ -151,10 +151,10 @@ export function MessageActions({ content = '' }: MessageActionsProps) {
         disabled={!content.trim()}
         className={`transition-colors cursor-pointer disabled:opacity-40 ${
           ttsState === 'playing'
-            ? 'text-emerald-400 hover:text-emerald-300'
+            ? 'text-emerald-500 hover:text-emerald-400'
             : ttsState === 'loading'
-              ? 'text-amber-400 animate-pulse'
-              : 'hover:text-white'
+              ? 'text-amber-500 animate-pulse'
+              : 'hover:text-fg'
         }`}
         type="button"
       >
@@ -185,7 +185,7 @@ export function MessageActions({ content = '' }: MessageActionsProps) {
         onClick={handleCopy}
         disabled={!content.trim()}
         className={`transition-colors cursor-pointer disabled:opacity-40 ${
-          copied ? 'text-emerald-400' : 'hover:text-white'
+          copied ? 'text-emerald-500' : 'hover:text-fg'
         }`}
         type="button"
       >

@@ -1,28 +1,62 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react'
 import type { DocumentItem, OcrStatus } from '@/types'
 import {
+  embedDocument,
   fetchDocuments,
-  uploadDocument,
   fetchDocumentText,
   retryOcr,
-  embedDocument,
+  uploadDocument,
 } from '@/services/documentService'
+import {
+  CopyIcon,
+  EyeIcon,
+  RefreshIcon,
+  SearchIcon,
+  UploadIcon,
+} from '@/components/icons'
+import { ModalDialog, PaginationBar } from '@/components/ui/Primitives'
 
 export function OcrDemoView() {
   const [documents, setDocuments] = useState<DocumentItem[]>([])
   const [loading, setLoading] = useState(false)
-  const [selectedDocId, setSelectedDocId] = useState<number | null>(null)
-  const [selectedDocText, setSelectedDocText] = useState<string>('')
-  const [loadingText, setLoadingText] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : 'Đã có lỗi xảy ra')
+  // Toolbar & Pagination
+  const [searchTerm, setSearchTerm] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'ALL' | OcrStatus>('ALL')
+  const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState(10)
 
-  // Upload state
+  // Upload Dialog state
+  const [uploadOpen, setUploadOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [dragActive, setDragActive] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const fileInputId = useId()
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Reader Preview Dialog state
+  const [previewDocId, setPreviewDocId] = useState<number | null>(null)
+  const [previewText, setPreviewText] = useState('')
+  const [loadingText, setLoadingText] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
+
+  const showNotice = (msg: string) => {
+    setNotice(msg)
+    window.setTimeout(() => setNotice(null), 3500)
+  }
 
   const loadDocuments = async () => {
     setLoading(true)
@@ -30,348 +64,534 @@ export function OcrDemoView() {
     try {
       const data = await fetchDocuments()
       setDocuments(data)
-      if (selectedDocId === null && data.length > 0) {
-        setSelectedDocId(data[0].id)
-      }
     } catch (e) {
-      fail(e)
+      setError(e instanceof Error ? e.message : 'Không tải được danh sách tài liệu.')
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    loadDocuments()
+    void loadDocuments()
   }, [])
 
-  // Khi chọn document -> nạp text
+  // Tự động nạp văn bản trích xuất khi mở hộp thoại xem tài liệu
   useEffect(() => {
-    if (selectedDocId === null) return
-    let isCancelled = false
+    if (previewDocId === null) return
+    let cancelled = false
     setLoadingText(true)
-    fetchDocumentText(selectedDocId)
+    setPreviewText('')
+
+    fetchDocumentText(previewDocId)
       .then((txt) => {
-        if (!isCancelled) setSelectedDocText(txt)
+        if (!cancelled) setPreviewText(txt)
       })
       .catch((e) => {
-        if (isCancelled) return
-        setSelectedDocText('')
-        fail(e)
+        if (!cancelled) {
+          setPreviewText(
+            e instanceof Error ? `Không đọc được văn bản OCR: ${e.message}` : 'Không đọc được văn bản OCR.'
+          )
+        }
       })
       .finally(() => {
-        if (!isCancelled) setLoadingText(false)
+        if (!cancelled) setLoadingText(false)
       })
+
     return () => {
-      isCancelled = true
+      cancelled = true
     }
-  }, [selectedDocId])
+  }, [previewDocId])
+
+  const filteredDocs = useMemo(() => {
+    const keyword = searchTerm.trim().toLowerCase()
+    return documents.filter((doc) => {
+      const matchSearch =
+        !keyword ||
+        doc.title.toLowerCase().includes(keyword) ||
+        (doc.fileName || '').toLowerCase().includes(keyword)
+      const matchStatus = statusFilter === 'ALL' || doc.ocrStatus === statusFilter
+      return matchSearch && matchStatus
+    })
+  }, [documents, searchTerm, statusFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filteredDocs.length / pageSize))
+  const safePage = Math.min(page, totalPages - 1)
+  const pagedDocs = filteredDocs.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+  const previewDoc = documents.find((d) => d.id === previewDocId) ?? null
+
+  const closeUploadModal = () => {
+    if (uploading) return
+    setUploadOpen(false)
+    setTitle('')
+    setFile(null)
+    setUploadError(null)
+    setDragActive(false)
+  }
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0] ?? null
+    setFile(picked)
+    setUploadError(null)
+  }
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDragActive(false)
+    if (uploading) return
+    const dropped = e.dataTransfer?.files?.[0] ?? null
+    if (dropped) {
+      setFile(dropped)
+      setUploadError(null)
+    }
+  }
 
   const handleUpload = async (e: FormEvent) => {
     e.preventDefault()
-    if (!file) return
+    if (!file) {
+      setUploadError('Vui lòng chọn tệp tài liệu cần tải lên.')
+      return
+    }
 
     setUploading(true)
+    setUploadError(null)
     try {
       await uploadDocument(file, title)
+      setUploadOpen(false)
       setTitle('')
       setFile(null)
-      // reset file input
-      const fileInput = document.getElementById('ocr-file-input') as HTMLInputElement
-      if (fileInput) fileInput.value = ''
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      showNotice('Đã tải tài liệu lên và đưa vào hàng đợi trích xuất OCR.')
       await loadDocuments()
-    } catch (e) {
-      fail(e)
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Tải tài liệu thất bại.')
     } finally {
       setUploading(false)
     }
   }
 
   const handleRetry = async (id: number) => {
+    setError(null)
     try {
       await retryOcr(id)
-    } catch (e) {
-      return fail(e)
+      showNotice('Đã gửi yêu cầu quét OCR lại.')
+      await loadDocuments()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể chạy lại OCR.')
     }
-    await loadDocuments()
   }
 
   const handleEmbed = async (id: number) => {
+    setError(null)
     try {
       await embedDocument(id)
-    } catch (e) {
-      return fail(e)
+      showNotice('Đã gửi yêu cầu nạp chỉ mục Vector AI.')
+      await loadDocuments()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể nạp Vector AI.')
     }
-    await loadDocuments()
   }
 
   const handleCopyText = () => {
-    if (!selectedDocText) return
-    navigator.clipboard.writeText(selectedDocText)
+    if (!previewText) return
+    void navigator.clipboard.writeText(previewText)
     setCopySuccess(true)
-    setTimeout(() => setCopySuccess(false), 2000)
+    window.setTimeout(() => setCopySuccess(false), 2000)
   }
 
-  const selectedDoc = documents.find((d) => d.id === selectedDocId)
-
-  const getStatusBadge = (status: OcrStatus) => {
+  const renderStatusBadge = (status: OcrStatus) => {
     switch (status) {
       case 'COMPLETED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Đã OCR xong
-          </span>
-        )
+        return <span className="status-badge status-badge--success">Đã OCR xong</span>
       case 'PROCESSING':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-            Đang quét OCR...
-          </span>
-        )
+        return <span className="status-badge status-badge--info">Đang quét OCR…</span>
       case 'PENDING':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-yellow-500/10 text-yellow-400 border border-yellow-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-yellow-400" />
-            Hàng đợi
-          </span>
-        )
+        return <span className="status-badge status-badge--warning">Hàng đợi</span>
       case 'FAILED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-500/10 text-red-400 border border-red-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
-            Lỗi xử lý
-          </span>
-        )
+        return <span className="status-badge status-badge--danger">Lỗi xử lý</span>
     }
   }
 
+  const hasFilters = Boolean(searchTerm.trim()) || statusFilter !== 'ALL'
+
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0e0e0e] text-white overflow-hidden">
-      {/* Top Bar / Header */}
-      <div className="h-14 px-6 border-b border-white/10 flex items-center justify-between bg-black flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#55b9ff]/10 text-[#55b9ff] flex items-center justify-center border border-[#55b9ff]/20 font-bold text-sm">
-            OCR
-          </div>
+    <section className="flex-1 overflow-y-auto p-6 sm:p-10 text-fg select-text">
+      <div className="max-w-[1440px] mx-auto">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
           <div>
-            <h1 className="text-sm font-semibold text-white tracking-wide">
-              Quản lý Tài liệu & Bóc tách Chữ (OCR Demo)
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
+              Tài liệu &amp; Trích xuất OCR
             </h1>
-            <p className="text-[11px] text-[#8e8e8e]">
-              MinIO Storage &bull; RabbitMQ Pipeline &bull; Tesseract OCR &bull; Qdrant Vector
+            <p className="mt-1 text-sm text-muted">
+              Lưu trữ văn bản học vụ, trích xuất nội dung tự động và lập chỉ mục tra cứu AI.
             </p>
           </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void loadDocuments()}
+              disabled={loading}
+              className="button button--secondary"
+            >
+              <RefreshIcon className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>Làm mới</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadOpen(true)}
+              className="button button--primary"
+            >
+              <UploadIcon className="w-4 h-4" />
+              <span>+ Tải tài liệu</span>
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={loadDocuments}
-          disabled={loading}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#b4b4b4] hover:text-white border border-white/10 transition-colors"
-        >
-          <svg
-            className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <div className="relative flex-1 min-w-[220px] max-w-[340px]">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none">
+              <SearchIcon className="w-4 h-4" />
+            </span>
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value)
+                setPage(0)
+              }}
+              placeholder="Tìm tiêu đề hoặc tên tệp…"
+              aria-label="Tìm kiếm tài liệu"
+              className="search-pill"
+            />
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as 'ALL' | OcrStatus)
+              setPage(0)
+            }}
+            aria-label="Lọc theo trạng thái OCR"
+            className="select-control filter-pill"
           >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          <span>Làm mới danh sách</span>
-        </button>
+            <option value="ALL">Tất cả trạng thái</option>
+            <option value="COMPLETED">Đã OCR xong</option>
+            <option value="PROCESSING">Đang quét OCR</option>
+            <option value="PENDING">Hàng đợi</option>
+            <option value="FAILED">Lỗi xử lý</option>
+          </select>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('')
+                setStatusFilter('ALL')
+                setPage(0)
+              }}
+              className="button button--secondary !min-h-[38px] !py-1.5 !px-4 !text-sm"
+            >
+              Xoá bộ lọc
+            </button>
+          )}
+
+          <span className="text-sm text-muted ml-1" role="status">
+            {filteredDocs.length} tài liệu
+          </span>
+        </div>
+
+        {/* Notices */}
+        {error && (
+          <div role="alert" className="notice-banner notice-banner--error mb-5 flex items-center justify-between gap-3">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)} className="text-sm underline">
+              Đóng
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div role="status" className="notice-banner notice-banner--success mb-5">
+            {notice}
+          </div>
+        )}
+
+        {/* Documents Table */}
+        <div aria-busy={loading}>
+          <div className="overflow-x-auto rounded-xl border border-stroke bg-elevated">
+            <table className="data-table" aria-label="Bảng danh sách tài liệu OCR">
+              <thead>
+                <tr>
+                  <th scope="col">Tài liệu</th>
+                  <th scope="col">Dung lượng</th>
+                  <th scope="col">Trạng thái OCR</th>
+                  <th scope="col">Chỉ mục AI</th>
+                  <th scope="col">Ngày tải lên</th>
+                  <th scope="col" className="text-right">
+                    Thao tác
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-12 text-muted">
+                      Đang tải danh sách tài liệu…
+                    </td>
+                  </tr>
+                ) : pagedDocs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-12 text-muted">
+                      {hasFilters
+                        ? 'Không tìm thấy tài liệu khớp với bộ lọc.'
+                        : 'Chưa có tài liệu nào được tải lên.'}
+                    </td>
+                  </tr>
+                ) : (
+                  pagedDocs.map((doc) => (
+                    <tr
+                      key={doc.id}
+                      className="cursor-pointer transition-colors"
+                      onClick={(e) => {
+                        if (!(e.target as HTMLElement).closest('button')) {
+                          setPreviewDocId(doc.id)
+                        }
+                      }}
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDocId(doc.id)}
+                          className="font-medium text-fg underline-offset-4 hover:underline text-left"
+                        >
+                          {doc.title}
+                        </button>
+                        <span className="block text-xs text-muted mt-0.5 break-all">
+                          {doc.fileName || 'document.pdf'}
+                        </span>
+                      </td>
+                      <td className="text-muted whitespace-nowrap">{doc.fileSize || '—'}</td>
+                      <td>{renderStatusBadge(doc.ocrStatus)}</td>
+                      <td>
+                        {doc.ocrStatus === 'COMPLETED' ? (
+                          <span className="status-badge status-badge--neutral">
+                            {doc.isEmbedded ? 'Đã nạp AI' : 'Chưa nạp'}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted">—</span>
+                        )}
+                      </td>
+                      <td className="text-muted text-xs whitespace-nowrap">
+                        {doc.createdAt || '—'}
+                      </td>
+                      <td className="text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {doc.ocrStatus === 'COMPLETED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleEmbed(doc.id)}
+                              className="button button--secondary !min-h-[32px] !px-3 !py-1 !text-xs"
+                            >
+                              {doc.isEmbedded ? 'Nạp lại AI' : '+ Nạp Vector AI'}
+                            </button>
+                          )}
+
+                          {doc.ocrStatus === 'FAILED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRetry(doc.id)}
+                              className="button button--secondary !min-h-[32px] !px-3 !py-1 !text-xs"
+                            >
+                              Thử lại OCR
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            aria-label={`Xem văn bản trích xuất ${doc.title}`}
+                            title="Xem văn bản trích xuất"
+                            onClick={() => setPreviewDocId(doc.id)}
+                            className="button row-action"
+                          >
+                            <EyeIcon />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <PaginationBar
+            page={safePage}
+            totalPages={totalPages}
+            size={pageSize}
+            disabled={loading}
+            onPageChange={setPage}
+            onSizeChange={(nextSize) => {
+              setPageSize(nextSize)
+              setPage(0)
+            }}
+          />
+        </div>
       </div>
 
-      {error && (
-        <div className="mx-4 lg:mx-6 mt-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex-shrink-0">
-          {error}
-        </div>
-      )}
+      {/* Dialog 1: Tải tài liệu mới (Drag & Drop) */}
+      {uploadOpen && (
+        <ModalDialog
+          title="Tải tài liệu mới"
+          pending={uploading}
+          onClose={closeUploadModal}
+        >
+          <p className="text-sm text-muted mb-5">
+            Hỗ trợ định dạng PDF, PNG, JPG, JPEG. Hệ thống sẽ tự động bóc tách văn bản sau khi tải lên.
+          </p>
 
-      {/* Main Grid: 2 columns */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 lg:p-6 overflow-hidden min-h-0">
-        {/* Left Column (5 cols): Upload form & Documents List */}
-        <div className="lg:col-span-5 flex flex-col gap-4 overflow-hidden min-h-0">
-          {/* Card: Upload New File */}
-          <div className="bg-[#181818] border border-white/10 rounded-xl p-4 flex-shrink-0">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#b4b4b4] mb-3 flex items-center gap-2">
-              <svg className="w-4 h-4 text-[#55b9ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-              </svg>
-              Tải tài liệu mới lên MinIO
-            </h2>
+          {uploadError && (
+            <div role="alert" className="notice-banner notice-banner--error mb-4">
+              {uploadError}
+            </div>
+          )}
 
-            <form onSubmit={handleUpload} className="space-y-3">
-              <div>
-                <input
-                  type="text"
-                  placeholder="Tiêu đề tài liệu (VD: Quy chế thi đua 2026)"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full bg-[#212121] border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-[#666] focus:outline-none focus:border-[#55b9ff]"
-                />
-              </div>
+          <form onSubmit={handleUpload} className="space-y-5">
+            <div>
+              <label htmlFor="ocr-doc-title" className="field-label">
+                Tiêu đề tài liệu (không bắt buộc)
+              </label>
+              <input
+                id="ocr-doc-title"
+                type="text"
+                disabled={uploading}
+                placeholder="VD: Quy chế đào tạo đại học 2026"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="field-input"
+              />
+            </div>
 
-              <div>
-                <input
-                  id="ocr-file-input"
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg"
-                  required
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-[#8e8e8e] file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-white/10 file:text-white hover:file:bg-white/20 cursor-pointer"
-                />
-              </div>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault()
+                if (!uploading) setDragActive(true)
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDragActive(false)
+                }
+              }}
+              onDrop={handleDrop}
+              className={`rounded-xl border border-dashed p-5 transition-colors ${
+                dragActive ? 'border-fg bg-panel' : 'border-stroke-strong bg-surface'
+              }`}
+            >
+              <label htmlFor={fileInputId} className="field-label required-label">
+                Tệp đính kèm
+              </label>
+              <p className="text-xs text-muted mb-3">
+                Kéo và thả tệp vào khung này hoặc chọn trực tiếp từ máy tính.
+              </p>
+              <input
+                ref={fileInputRef}
+                id={fileInputId}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg"
+                required
+                disabled={uploading}
+                onChange={handleFileChange}
+                className="block w-full text-sm text-muted file:mr-3 file:py-2 file:px-4 file:rounded-full file:border file:border-stroke-strong file:text-xs file:font-semibold file:bg-elevated file:text-fg hover:file:bg-hover cursor-pointer"
+              />
+              {file && (
+                <p className="mt-3 text-xs text-fg font-medium break-all">
+                  Đã chọn: {file.name} ({(file.size / (1024 * 1024)).toFixed(2)} MB)
+                </p>
+              )}
+            </div>
 
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={closeUploadModal}
+                className="button button--secondary"
+              >
+                Huỷ
+              </button>
               <button
                 type="submit"
                 disabled={uploading || !file}
-                className="w-full py-2 px-3 bg-[#55b9ff] hover:bg-[#43a5e8] text-black font-semibold rounded-lg text-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="button button--primary"
               >
-                {uploading ? (
-                  <>
-                    <span className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                    <span>Đang nạp lên MinIO & Hàng đợi...</span>
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                    <span>Tải lên & Khởi chạy Tesseract OCR</span>
-                  </>
-                )}
+                {uploading ? 'Đang tải lên…' : 'Tải lên & Chạy OCR'}
               </button>
-            </form>
-          </div>
-
-          {/* List of Documents */}
-          <div className="flex-1 bg-[#181818] border border-white/10 rounded-xl p-4 flex flex-col overflow-hidden min-h-0">
-            <div className="flex items-center justify-between mb-3 flex-shrink-0">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-[#b4b4b4]">
-                Tài liệu đã lưu trữ ({documents.length})
-              </h2>
-              <span className="text-[11px] text-[#666]">Bấm để xem chữ bóc tách</span>
             </div>
+          </form>
+        </ModalDialog>
+      )}
 
-            <div className="flex-1 overflow-y-auto space-y-2 pr-1 no-scrollbar">
-              {documents.map((doc) => {
-                const isSelected = doc.id === selectedDocId
-                return (
-                  <div
-                    key={doc.id}
-                    onClick={() => setSelectedDocId(doc.id)}
-                    className={`p-3 rounded-lg border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#262626] border-[#55b9ff]/60 shadow-sm shadow-[#55b9ff]/10'
-                        : 'bg-[#212121] border-white/5 hover:border-white/15 hover:bg-[#252525]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-1.5">
-                      <h3 className="text-xs font-medium text-white truncate flex-1">
-                        {doc.title}
-                      </h3>
-                      {getStatusBadge(doc.ocrStatus)}
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-[#8e8e8e]">
-                      <span className="truncate">{doc.fileName || 'file.pdf'}</span>
-                      <span>{doc.fileSize || '1 MB'}</span>
-                    </div>
-
-                    {/* Action Bar inside item */}
-                    <div className="mt-2.5 pt-2 border-t border-white/5 flex items-center justify-between">
-                      <span className="text-[10px] text-[#666]">{doc.createdAt}</span>
-
-                      <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                        {doc.ocrStatus === 'COMPLETED' && (
-                          <button
-                            type="button"
-                            onClick={() => handleEmbed(doc.id)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                              doc.isEmbedded
-                                ? 'bg-[#55b9ff]/20 text-[#55b9ff] border border-[#55b9ff]/30'
-                                : 'bg-white/10 hover:bg-white/20 text-white'
-                            }`}
-                          >
-                            {doc.isEmbedded ? '✓ Đã nạp AI' : '+ Nạp Vector AI'}
-                          </button>
-                        )}
-
-                        {doc.ocrStatus === 'FAILED' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRetry(doc.id)}
-                            className="px-2 py-0.5 rounded text-[10px] bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
-                          >
-                            Thử lại
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column (7 cols): Extracted Text Preview Reader */}
-        <div className="lg:col-span-7 bg-[#181818] border border-white/10 rounded-xl p-5 flex flex-col overflow-hidden min-h-0">
-          {/* Header of reader */}
-          <div className="flex items-center justify-between pb-3 border-b border-white/10 flex-shrink-0">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#55b9ff]">
-                  Văn bản trích xuất OCR
-                </span>
-                {selectedDoc && getStatusBadge(selectedDoc.ocrStatus)}
-              </div>
-              <h2 className="text-sm font-medium text-white truncate max-w-md mt-0.5">
-                {selectedDoc?.title || 'Chưa chọn tài liệu'}
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2">
+      {/* Dialog 2: Xem văn bản trích xuất OCR (960px) */}
+      {previewDoc && (
+        <ModalDialog
+          title={previewDoc.title}
+          size="preview"
+          onClose={() => setPreviewDocId(null)}
+          headerActions={
+            <div className="flex flex-wrap items-center gap-2">
+              {renderStatusBadge(previewDoc.ocrStatus)}
+              {previewDoc.ocrStatus === 'COMPLETED' && (
+                <button
+                  type="button"
+                  onClick={() => void handleEmbed(previewDoc.id)}
+                  className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
+                >
+                  {previewDoc.isEmbedded ? '✓ Đã nạp AI' : '+ Nạp Vector AI'}
+                </button>
+              )}
+              {previewDoc.ocrStatus === 'FAILED' && (
+                <button
+                  type="button"
+                  onClick={() => void handleRetry(previewDoc.id)}
+                  className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
+                >
+                  Thử lại OCR
+                </button>
+              )}
               <button
                 type="button"
+                disabled={!previewText || loadingText}
                 onClick={handleCopyText}
-                disabled={!selectedDocText}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-white border border-white/10 transition-colors disabled:opacity-40"
+                className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
               >
-                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                </svg>
+                <CopyIcon className="w-3.5 h-3.5" />
                 <span>{copySuccess ? 'Đã sao chép!' : 'Sao chép chữ'}</span>
               </button>
             </div>
-          </div>
+          }
+        >
+          <p className="text-xs text-muted mb-4">
+            Tệp gốc: {previewDoc.fileName || 'document.pdf'} · Dung lượng: {previewDoc.fileSize || '—'} · Ngày tải: {previewDoc.createdAt || '—'}
+          </p>
 
-          {/* Text Content Area */}
-          <div className="flex-1 mt-4 bg-[#121212] border border-white/5 rounded-lg p-4 overflow-y-auto font-mono text-xs leading-relaxed text-[#d4d4d4] selection:bg-[#55b9ff]/30">
+          <div className="max-h-[62dvh] min-h-[260px] overflow-y-auto rounded-xl border border-stroke bg-canvas p-5">
             {loadingText ? (
-              <div className="h-full flex items-center justify-center text-[#666] gap-2">
-                <span className="w-4 h-4 border-2 border-[#55b9ff] border-t-transparent rounded-full animate-spin" />
-                <span>Đang đọc dữ liệu chữ OCR...</span>
+              <div className="h-[220px] flex items-center justify-center text-muted text-sm">
+                Đang tải nội dung văn bản trích xuất…
               </div>
-            ) : selectedDocText ? (
-              <pre className="whitespace-pre-wrap font-sans text-sm text-[#e0e0e0] leading-relaxed">
-                {selectedDocText}
+            ) : previewText ? (
+              <pre className="whitespace-pre-wrap font-sans text-sm text-fg-secondary leading-relaxed m-0">
+                {previewText}
               </pre>
             ) : (
-              <div className="h-full flex flex-col items-center justify-center text-[#666]">
-                <p>Chưa có dữ liệu trích xuất cho tài liệu này.</p>
+              <div className="h-[220px] flex items-center justify-center text-muted text-sm">
+                Chưa có văn bản trích xuất cho tài liệu này.
               </div>
             )}
           </div>
-
-          {/* Footer note for Demo */}
-          <div className="pt-3 mt-3 border-t border-white/5 flex items-center justify-between text-[11px] text-[#666] flex-shrink-0">
-            <span>Độ phân giải: 300 DPI &bull; Tesseract v5.x</span>
-            <span>Sau khi OCR hoàn tất, văn bản sẵn sàng để AI RAG tìm kiếm và trích dẫn</span>
-          </div>
-        </div>
-      </div>
-    </div>
+        </ModalDialog>
+      )}
+    </section>
   )
 }

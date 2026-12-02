@@ -6,14 +6,14 @@ export function LeftSidebarRail() {
   const { toggleLeftSidebar, startNewChat, user, isAdmin, activeView, setActiveView } = useChat()
 
   return (
-    <aside className="w-[52px] h-full flex flex-col justify-between items-center z-20 flex-shrink-0 bg-black select-none border-r border-white/5">
+    <aside className="w-[52px] h-full flex flex-col justify-between items-center z-20 flex-shrink-0 bg-sidebar text-fg select-none border-r border-stroke">
       {/* Top Group */}
       <div className="flex flex-col items-center w-full">
         {/* Hàng 1: Nút mở thanh bên (h-14, Tâm Y = 28px) */}
         <div className="h-14 w-full flex items-center justify-center flex-shrink-0">
           <button
             aria-label="Mở thanh bên trái"
-            className="w-9 h-9 flex items-center justify-center text-white/90 hover:text-white rounded-lg hover:bg-white/5 transition-colors"
+            className="w-9 h-9 flex items-center justify-center text-fg-secondary hover:text-fg rounded-lg hover:bg-hover transition-colors"
             type="button"
             onClick={toggleLeftSidebar}
           >
@@ -28,8 +28,8 @@ export function LeftSidebarRail() {
             aria-label="Đoạn chat mới"
             className={`w-9 h-9 flex items-center justify-center rounded-lg transition-colors ${
               activeView === 'chat'
-                ? 'text-white bg-[#212121]'
-                : 'text-[#b4b4b4] hover:text-white hover:bg-[#212121]'
+                ? 'text-fg bg-panel'
+                : 'text-muted hover:text-fg hover:bg-hover'
             }`}
             type="button"
             onClick={() => {
@@ -47,8 +47,8 @@ export function LeftSidebarRail() {
               title="Tải tài liệu & OCR"
               className={`w-9 h-9 flex items-center justify-center rounded-lg transition-colors ${
                 activeView === 'ocr'
-                  ? 'text-[#55b9ff] bg-[#212121]'
-                  : 'text-[#b4b4b4] hover:text-white hover:bg-[#212121]'
+                  ? 'text-fg bg-panel'
+                  : 'text-muted hover:text-fg hover:bg-hover'
               }`}
               type="button"
               onClick={() => setActiveView('ocr')}
@@ -66,8 +66,8 @@ export function LeftSidebarRail() {
               title="Quản lý tài khoản"
               className={`w-9 h-9 flex items-center justify-center rounded-lg transition-colors ${
                 activeView === 'accounts'
-                  ? 'text-[#55b9ff] bg-[#212121]'
-                  : 'text-[#b4b4b4] hover:text-white hover:bg-[#212121]'
+                  ? 'text-fg bg-panel'
+                  : 'text-muted hover:text-fg hover:bg-hover'
               }`}
               type="button"
               onClick={() => setActiveView('accounts')}
@@ -81,7 +81,7 @@ export function LeftSidebarRail() {
           {/* Hàng 4: Lịch sử chat */}
           <button
             aria-label="Lịch sử chat"
-            className="w-9 h-9 flex items-center justify-center text-[#b4b4b4] hover:text-white rounded-lg hover:bg-[#212121] transition-colors"
+            className="w-9 h-9 flex items-center justify-center text-muted hover:text-fg rounded-lg hover:bg-hover transition-colors"
             type="button"
             onClick={toggleLeftSidebar}
           >
@@ -91,7 +91,7 @@ export function LeftSidebarRail() {
       </div>
 
       {/* Đáy: Avatar căn giữa cột 52px (Cách lề đúng 10px, Tâm X = 26px) */}
-      <div className="h-14 w-full flex items-center justify-center border-t border-white/5 flex-shrink-0">
+      <div className="h-14 w-full flex items-center justify-center border-t border-stroke flex-shrink-0">
         <button aria-label="Hồ sơ người dùng" type="button">
           <UserAvatar initials={user.initials} color={user.avatarColor} />
         </button>

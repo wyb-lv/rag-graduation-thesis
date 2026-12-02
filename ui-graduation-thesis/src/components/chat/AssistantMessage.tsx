@@ -19,30 +19,28 @@ function formatAnswer(content: string): string {
 
 export function AssistantMessage({ message }: AssistantMessageProps) {
   const { openSourceDetail } = useChat()
-  const topSource =
+  const sortedSources =
     message.sources && message.sources.length > 0
-      ? [...message.sources].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0]
-      : null
-  const extraCount =
-    message.sources && message.sources.length > 1
-      ? message.sources.length - 1
-      : 0
+      ? [...message.sources].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      : []
+  const topSource = sortedSources[0] ?? null
+  const extraCount = sortedSources.length > 1 ? sortedSources.length - 1 : 0
   const formattedContent = formatAnswer(message.content)
 
   return (
-    <article aria-label="Phản hồi của ChatGPT" className="flex flex-col items-start w-full space-y-2 select-text">
-      <div className="text-[#e2e2e2] text-[15px] leading-relaxed whitespace-pre-wrap">
+    <article aria-label="Phản hồi của ChatHSU" className="flex flex-col items-start w-full space-y-2 select-text">
+      <div className="text-fg-secondary text-[15px] leading-relaxed whitespace-pre-wrap">
         <span>{formattedContent}</span>
         {topSource && (
           <button
             type="button"
-            className="inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded-full bg-[#2a2a2a] hover:bg-[#333333] border border-white/10 hover:border-white/30 text-xs text-[#e2e2e2] align-middle select-none transition-all cursor-pointer"
+            className="inline-flex items-center gap-1 ml-2 px-2.5 py-0.5 rounded-full bg-panel hover:bg-hover border border-stroke hover:border-stroke-strong text-xs text-fg align-middle select-none transition-colors cursor-pointer"
             title={`Click để xem đoạn trích dẫn từ: ${topSource.title}${topSource.score ? ` (Độ khớp: ${(topSource.score * 100).toFixed(0)}%)` : ''}`}
-            onClick={() => openSourceDetail(0, message.sources)}
+            onClick={() => openSourceDetail(0, sortedSources)}
           >
             <span className="font-normal truncate max-w-[160px]">{topSource.title}</span>
             {extraCount > 0 && (
-              <span className="text-[10.5px] text-[#8e8e8e] font-mono font-medium">+{extraCount}</span>
+              <span className="text-[10.5px] text-muted font-mono font-medium">+{extraCount}</span>
             )}
           </button>
         )}

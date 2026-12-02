@@ -76,13 +76,13 @@ export function UserMessage({ message }: UserMessageProps) {
 
     return (
       <article aria-label="Tin nhắn thoại của bạn" className="flex justify-end w-full">
-        <div className="bg-[#1e3c66] text-white px-3.5 py-2.5 rounded-full flex items-center gap-3 shadow-sm select-none">
+        <div className="bg-bubble-user text-bubble-user-fg px-3.5 py-2.5 rounded-full flex items-center gap-3 border border-stroke select-none">
           <button
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Tạm dừng' : 'Phát đoạn ghi âm'}
             title={isPlaying ? 'Tạm dừng' : 'Bấm để nghe lại đoạn voice'}
-            className="w-8 h-8 rounded-full bg-white text-[#1e3c66] flex items-center justify-center hover:bg-white/90 transition-colors cursor-pointer flex-shrink-0"
+            className="w-8 h-8 rounded-full bg-btn-primary-bg text-btn-primary-fg flex items-center justify-center hover:bg-btn-primary-hover transition-colors cursor-pointer flex-shrink-0"
           >
             {isPlaying ? (
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
@@ -105,7 +105,7 @@ export function UserMessage({ message }: UserMessageProps) {
                   key={idx}
                   style={{ height: `${Math.max(25, heightPct)}%` }}
                   className={`w-[3px] rounded-full transition-colors ${
-                    isHighlighted ? 'bg-white' : 'bg-white/60'
+                    isHighlighted ? 'bg-fg' : 'bg-muted/60'
                   }`}
                 />
               )
@@ -113,7 +113,7 @@ export function UserMessage({ message }: UserMessageProps) {
           </div>
 
           {/* Thời lượng đoạn voice */}
-          <span className="text-xs font-mono text-white/90 min-w-[34px] text-right pr-1">
+          <span className="text-xs font-mono text-muted min-w-[34px] text-right pr-1">
             {formatDuration(isPlaying ? currentTime : duration)}
           </span>
         </div>
@@ -123,7 +123,7 @@ export function UserMessage({ message }: UserMessageProps) {
 
   return (
     <article aria-label="Tin nhắn của bạn" className="flex justify-end w-full">
-      <div className="bg-[#1e3c66] text-white text-[15px] px-[18px] py-[8px] rounded-full max-w-[85%] leading-relaxed select-text">
+      <div className="bg-bubble-user text-bubble-user-fg text-[15px] px-[18px] py-[8px] rounded-3xl border border-stroke max-w-[85%] leading-relaxed select-text">
         {message.content}
       </div>
     </article>

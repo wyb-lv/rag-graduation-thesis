@@ -34,10 +34,10 @@ export function ChatArea({ messages, isLoading = false }: ChatAreaProps) {
         {isWaitingFirstToken && (
           <article aria-label="Đang suy nghĩ" className="flex flex-col items-start w-full space-y-2">
             <div className="flex items-center gap-1.5 py-2 px-1">
-              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-              <span className="w-2 h-2 rounded-full bg-white animate-pulse [animation-delay:200ms]" />
-              <span className="w-2 h-2 rounded-full bg-white animate-pulse [animation-delay:400ms]" />
-              <span className="text-xs text-[#8e8e8e] ml-2 font-mono">Đang tra cứu tài liệu & suy luận...</span>
+              <span className="w-2 h-2 rounded-full bg-fg animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-fg animate-pulse [animation-delay:200ms]" />
+              <span className="w-2 h-2 rounded-full bg-fg animate-pulse [animation-delay:400ms]" />
+              <span className="text-xs text-muted ml-2 font-mono">Đang tra cứu tài liệu & suy luận...</span>
             </div>
           </article>
         )}

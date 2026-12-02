@@ -10,7 +10,7 @@ interface ChatHistoryListProps {
 export function ChatHistoryList({ conversations, activeId, onSelect }: ChatHistoryListProps) {
   return (
     <div className="mb-2">
-      <div className="px-2.5 py-1 text-xs text-[#8e8e8e] font-medium">Đoạn chat</div>
+      <div className="px-2.5 py-1 text-xs text-muted font-medium">Đoạn chat</div>
       <div className="space-y-0.5 text-[14px]">
         {conversations.map(conv => (
           <ChatHistoryItem

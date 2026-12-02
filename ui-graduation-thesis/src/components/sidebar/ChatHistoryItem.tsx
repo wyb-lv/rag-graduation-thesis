@@ -7,8 +7,8 @@ interface ChatHistoryItemProps {
 export function ChatHistoryItem({ title, isActive, onClick }: ChatHistoryItemProps) {
   return (
     <button
-      className={`w-full flex items-center px-3 py-2 rounded-xl text-left font-normal truncate transition-colors ${
-        isActive ? 'bg-[#212121] text-white' : 'text-white/90 hover:bg-[#212121]'
+      className={`w-full flex items-center px-3 py-2 rounded-xl text-left truncate transition-colors ${
+        isActive ? 'bg-panel text-fg font-medium' : 'text-fg-secondary font-normal hover:bg-hover hover:text-fg'
       }`}
       type="button"
       onClick={onClick}
