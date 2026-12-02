@@ -17,7 +17,7 @@ React (Vite, :5173)
 api-gateway :9090 ── JWT, CORS, rate limit, aggregated Swagger UI
       │
       ├─► auth-service    :8081 (gRPC :9091) ──gRPC──► account-service :8082 (internal)
-      ├─► file-service    :8080 ── MinIO (files) + Postgres
+      ├─► file-service    :8080 ── SeaweedFS (files) + Postgres
       │        │  OCR / embed jobs
       │        ▼
       │     RabbitMQ ───────────────┐
@@ -34,9 +34,9 @@ api-gateway :9090 ── JWT, CORS, rate limit, aggregated Swagger UI
 | `api-gateway` | Spring Boot (Java 21), Spring Cloud Gateway | **9090** |
 | `auth-service` | Spring Boot, Spring Security, JWT, Postgres | 8081, gRPC 9091 |
 | `account-service` | Spring Boot, Postgres (own DB; auth-service calls it over gRPC) | not published |
-| `file-service` | Spring Boot, MinIO, RabbitMQ, Postgres | 8080 |
+| `file-service` | Spring Boot, SeaweedFS, RabbitMQ, Postgres | 8080 |
 | `ai-service` | FastAPI (Python), sentence-transformers, Qdrant | 8001 |
-| Infrastructure | Qdrant 6333, RabbitMQ 5672 (UI 15672), MinIO 9000 (UI 9001), MongoDB 27018, Postgres 5433 / 5436 / 5437 | |
+| Infrastructure | Qdrant 6333, RabbitMQ 5672 (UI 15672), SeaweedFS S3 8333 (Filer UI 8888), MongoDB 27018, Postgres 5433 / 5436 / 5437 | |
 
 Spring Security lives only in `auth-service`. Services talk to each other over gRPC, not each other's REST APIs. The frontend **only calls the gateway**.
 
@@ -50,7 +50,7 @@ Main gateway routes (the full list is in the Swagger UI):
 
 ### Document ingestion flow
 
-1. An admin uploads a file with `POST /api/documents/upload`. file-service stores it in MinIO, writes a DB row (`PENDING`) and queues an OCR job in RabbitMQ.
+1. An admin uploads a file with `POST /api/documents/upload`. file-service stores it in SeaweedFS, writes a DB row (`PENDING`) and queues an OCR job in RabbitMQ.
 2. ai-service takes the OCR job, downloads the file, extracts text and tables, and reports the text back to file-service (`COMPLETED`).
 3. file-service queues an embed job. ai-service splits the text by Chapter / Article / clause, builds dense (Vietnamese_Embedding_v2) vectors and BM25 weights, and writes them to the `quy_dinh_hybrid_v3` collection in Qdrant. Re-embedding a document deletes its old vectors first.
 
@@ -94,7 +94,7 @@ Then:
 |---|---|
 | http://localhost:9090/swagger-ui.html | Swagger UI aggregating the auth, account and file services |
 | http://localhost:8001/docs | ai-service Swagger |
-| http://localhost:15672 / http://localhost:9001 | RabbitMQ / MinIO consoles (credentials in `.env`) |
+| http://localhost:15672 / http://localhost:8888 | RabbitMQ console (credentials in `.env`) / SeaweedFS Filer UI (no login, loopback only) |
 | http://localhost:6333/dashboard | Qdrant |
 
 With `ACCOUNT_SEED_ENABLED=true` (the default in `.env.example`), account-service creates the sample accounts `admin`, `employee1`, `employee2` and `demo_hsu` (passwords in [DataSeeder.java](account-service/src/main/java/com/example/accountservice/config/DataSeeder.java)). This is the only way to create the first Admin; set it to `false` outside development.
@@ -125,7 +125,7 @@ This runs on an RTX 3050 Laptop 4 GiB, but very little VRAM is left for ai-servi
 ## Running services individually for development
 
 ```bash
-docker compose up -d postgres-auth postgres-account postgres-file rabbitmq minio qdrant mongodb
+docker compose up -d postgres-auth postgres-account postgres-file rabbitmq seaweedfs qdrant mongodb
 
 cd ai-service && uvicorn app.api:app --reload --port 8000
 cd file-service && ./mvnw spring-boot:run          # same for auth-service and api-gateway (account-service: mvn)
@@ -141,7 +141,7 @@ ai-service tests (no outbound network): `cd ai-service && pytest -m "not integra
 | `INTERNAL_TOKEN` | **Required.** Shared secret for file-service `/internal/**`; ai-service sends it as `X-Internal-Token` |
 | `ACCOUNT_SEED_ENABLED` | Create the sample accounts at startup |
 | `GATEWAY_PORT`, `CORS_ORIGINS`, `AI_RPS`, `FILE_RPS`, `AUTH_RPS` | Gateway port, allowed frontend origins, requests-per-second limits |
-| `POSTGRES_*`, `AUTH_DB_*`, `ACCOUNT_DB_*`, `RABBITMQ_*`, `MINIO_*`, `MONGO_*` | Infrastructure credentials |
+| `POSTGRES_*`, `AUTH_DB_*`, `ACCOUNT_DB_*`, `RABBITMQ_*`, `SEAWEEDFS_*`, `MONGO_*` | Infrastructure credentials |
 | `OCR_VLM_GPU_UTIL`, `OCR_VLM_MAX_SEQS`, `OCR_VLM_MAX_BATCHED_TOKENS`, `PADDLEOCR_IMAGE_TAG` | Tune PaddleOCR-VL to your GPU |
 | `ai-service/.env` | `GEMINI_*`, `GROQ_*`, `STT_MODEL`; thresholds, models and devices are described in [ai-service/API.md](ai-service/API.md) |
 

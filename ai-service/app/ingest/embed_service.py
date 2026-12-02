@@ -121,7 +121,7 @@ def embed_document(
 
 
 def prune_vectors(keep_ids: set[int]) -> list[int]:
-    """Xóa vector của mọi tài liệu không còn trong `keep_ids` (job DELETE bị mất, hoặc file bị xóa thẳng khỏi MinIO).
+    """Xóa vector của mọi tài liệu không còn trong `keep_ids` (job DELETE bị mất, hoặc file bị xóa thẳng khỏi SeaweedFS).
     Trả về các document_id đã dọn."""
     if not keep_ids:
         # file-service báo không còn tài liệu nào nhiều khả năng là DB bị reset, không phải xóa sạch; vector có thể là bản duy nhất còn lại

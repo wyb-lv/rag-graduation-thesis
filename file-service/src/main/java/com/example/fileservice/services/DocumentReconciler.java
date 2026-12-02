@@ -13,9 +13,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Ràng buộc: file trên MinIO là nguồn gốc, văn bản OCR (cột extracted_text), chunk và vector Qdrant chỉ là dữ liệu dẫn xuất,
+ * Ràng buộc: file trên SeaweedFS là nguồn gốc, văn bản OCR (cột extracted_text), chunk và vector Qdrant chỉ là dữ liệu dẫn xuất,
  * không được sống lâu hơn file. Xóa qua API đã dọn ngay (DocumentService.deleteDocument); lớp này lo các đường còn lại:
- * file bị xóa thẳng trên MinIO (console, mc), và job DELETE gửi sang ai-service bị mất.
+ * file bị xóa thẳng trên SeaweedFS (Filer UI, S3 client), và job DELETE gửi sang ai-service bị mất.
  * Mỗi lượt: tài liệu mất object thì xóa như xóa qua API, rồi gửi PRUNE để ai-service xóa vector không còn tài liệu nào.
  */
 @Slf4j
@@ -30,21 +30,21 @@ public class DocumentReconciler {
 
     @Scheduled(initialDelayString = "${reconcile.initial-delay}", fixedDelayString = "${reconcile.interval}")
     public void reconcile() {
-        // Đọc DB trước rồi mới liệt kê MinIO: upload ghi object trước, dòng DB sau, nên mọi dòng đã đọc đều có object trong danh sách.
+        // Đọc DB trước rồi mới liệt kê SeaweedFS: upload ghi object trước, dòng DB sau, nên mọi dòng đã đọc đều có object trong danh sách.
         // Làm ngược lại thì tài liệu vừa upload bị tưởng là mất file và bị xóa.
         List<StoredFile> all = documents.findAllBy();
         Set<String> inStorage;
         try {
             inStorage = storage.listObjectNames();
         } catch (RuntimeException e) {
-            log.warn("Bỏ qua lượt đối chiếu vì không liệt kê được MinIO: {}", e.getMessage());
+            log.warn("Bỏ qua lượt đối chiếu vì không liệt kê được SeaweedFS: {}", e.getMessage());
             return;
         }
 
         List<StoredFile> gone = all.stream().filter(d -> !inStorage.contains(d.getStoredFileName())).toList();
         if (all.size() > 1 && gone.size() == all.size()) {
-            // Mất hết cùng lúc là dấu hiệu MinIO bị reset (volume mới, sai bucket), không phải người dùng xóa; xóa theo là mất sạch văn bản.
-            log.error("Mọi {} tài liệu đều mất object trên MinIO: nghi MinIO bị reset, không xóa gì cả.", all.size());
+            // Mất hết cùng lúc là dấu hiệu SeaweedFS bị reset (volume mới, sai bucket), không phải người dùng xóa; xóa theo là mất sạch văn bản.
+            log.error("Mọi {} tài liệu đều mất object trên SeaweedFS: nghi SeaweedFS bị reset, không xóa gì cả.", all.size());
             return;
         }
 
@@ -53,7 +53,7 @@ public class DocumentReconciler {
             try {
                 documentService.deleteDocument(d.getId());
                 removed.add(d.getId());
-                log.info("Tài liệu {} ({}) không còn trên MinIO: đã xóa văn bản OCR và vector theo", d.getId(), d.getStoredFileName());
+                log.info("Tài liệu {} ({}) không còn trên SeaweedFS: đã xóa văn bản OCR và vector theo", d.getId(), d.getStoredFileName());
             } catch (Exception e) {
                 log.warn("Chưa xóa được tài liệu {} đã mất file, lượt sau thử lại: {}", d.getId(), e.getMessage());
             }

@@ -1,106 +1,97 @@
 package com.example.fileservice.services;
 
-import io.minio.BucketExistsArgs;
-import io.minio.GetObjectArgs;
-import io.minio.ListObjectsArgs;
-import io.minio.MakeBucketArgs;
-import io.minio.MinioClient;
-import io.minio.PutObjectArgs;
-import io.minio.RemoveObjectArgs;
-import io.minio.Result;
-import io.minio.errors.ErrorResponseException;
-import io.minio.messages.Item;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.InputStream;
 import java.nio.file.NoSuchFileException;
-import java.util.HashSet;
 import java.util.Set;
+import java.util.stream.Collectors;
 
-/** Lưu file upload trên MinIO; tên object là Document.storedFileName. */
+/** Lưu file upload trên SeaweedFS (qua S3 API); tên object là Document.storedFileName. */
 @Slf4j
 @Service
 public class FileStorageService {
 
-    private static final Set<String> NOT_FOUND_CODES = Set.of("NoSuchKey", "NoSuchObject");
-
-    private final MinioClient minio;
+    private final S3Client s3;
     private final String bucket;
     private volatile boolean bucketReady;
 
-    public FileStorageService(MinioClient minio, @Value("${minio.bucket}") String bucket) {
-        this.minio = minio;
+    public FileStorageService(S3Client s3, @Value("${seaweedfs.bucket}") String bucket) {
+        this.s3 = s3;
         this.bucket = bucket;
     }
 
-    // Không bắt buộc MinIO phải sẵn sàng lúc khởi động; store() sẽ thử lại việc tạo bucket
+    // Không bắt buộc SeaweedFS phải sẵn sàng lúc khởi động; store() sẽ thử lại việc tạo bucket
     @EventListener(ApplicationReadyEvent.class)
     public void prepareBucketOnStartup() {
         try {
             ensureBucket();
         } catch (Exception e) {
-            log.warn("Chưa kết nối được MinIO để chuẩn bị bucket '{}', sẽ thử lại khi upload: {}", bucket, e.toString());
+            log.warn("Chưa kết nối được SeaweedFS để chuẩn bị bucket '{}', sẽ thử lại khi upload: {}", bucket, e.toString());
         }
     }
 
     public void store(String objectName, InputStream in, long size, String contentType) {
         try {
             ensureBucket();
-            minio.putObject(PutObjectArgs.builder()
-                    .bucket(bucket)
-                    .object(objectName)
-                    .stream(in, size, -1L)
-                    .contentType(contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType)
-                    .build());
+            s3.putObject(b -> b.bucket(bucket).key(objectName)
+                            .contentType(contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType),
+                    RequestBody.fromInputStream(in, size));
         } catch (Exception e) {
-            throw new StorageException("Không lưu được file lên MinIO: " + objectName, e);
+            throw new StorageException("Không lưu được file lên SeaweedFS: " + objectName, e);
         }
     }
 
     public InputStream open(String objectName) throws NoSuchFileException {
         try {
-            return minio.getObject(GetObjectArgs.builder().bucket(bucket).object(objectName).build());
+            return s3.getObject(b -> b.bucket(bucket).key(objectName));
+        } catch (NoSuchKeyException e) {
+            throw new NoSuchFileException(objectName, null, "không còn trên SeaweedFS");
         } catch (Exception e) {
-            if (e instanceof ErrorResponseException missing && NOT_FOUND_CODES.contains(missing.errorResponse().code())) {
-                throw new NoSuchFileException(objectName, null, "không còn trên MinIO");
-            }
-            throw new StorageException("Không đọc được file từ MinIO: " + objectName, e);
+            throw new StorageException("Không đọc được file từ SeaweedFS: " + objectName, e);
         }
     }
 
     // Object không tồn tại vẫn coi là thành công
     public void delete(String objectName) {
         try {
-            minio.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(objectName).build());
+            s3.deleteObject(b -> b.bucket(bucket).key(objectName));
         } catch (Exception e) {
-            throw new StorageException("Không xóa được file trên MinIO: " + objectName, e);
+            throw new StorageException("Không xóa được file trên SeaweedFS: " + objectName, e);
         }
     }
 
-    /** Tên mọi object trong bucket. Lỗi (MinIO chưa lên...) thì ném StorageException để người gọi không nhầm là bucket rỗng. */
+    /** Tên mọi object trong bucket. Lỗi (SeaweedFS chưa lên...) thì ném StorageException để người gọi không nhầm là bucket rỗng. */
     public Set<String> listObjectNames() {
         try {
-            Set<String> names = new HashSet<>();
-            for (Result<Item> item : minio.listObjects(ListObjectsArgs.builder().bucket(bucket).recursive(true).build())) {
-                names.add(item.get().objectName());
-            }
-            return names;
+            return s3.listObjectsV2Paginator(b -> b.bucket(bucket)).contents().stream()
+                    .map(S3Object::key)
+                    .collect(Collectors.toSet());
         } catch (Exception e) {
-            throw new StorageException("Không liệt kê được object trên MinIO", e);
+            throw new StorageException("Không liệt kê được object trên SeaweedFS", e);
         }
     }
 
-    private void ensureBucket() throws Exception {
+    private void ensureBucket() {
         if (bucketReady) return;
         synchronized (this) {
             if (bucketReady) return;
-            if (!minio.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
-                minio.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
-                log.info("Đã tạo bucket MinIO '{}'", bucket);
+            // Không dùng headBucket: SeaweedFS trả 403 (không phải 404) cho bucket chưa có
+            try {
+                s3.createBucket(b -> b.bucket(bucket));
+                log.info("Đã tạo bucket SeaweedFS '{}'", bucket);
+            } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException e) {
+                // bucket đã có: bình thường
             }
             bucketReady = true;
         }

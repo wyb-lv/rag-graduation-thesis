@@ -159,7 +159,7 @@ export function OcrDemoView() {
               Quản lý Tài liệu & Bóc tách Chữ (OCR Demo)
             </h1>
             <p className="text-[11px] text-[#8e8e8e]">
-              MinIO Storage &bull; RabbitMQ Pipeline &bull; Tesseract OCR &bull; Qdrant Vector
+              SeaweedFS Storage &bull; RabbitMQ Pipeline &bull; Tesseract OCR &bull; Qdrant Vector
             </p>
           </div>
         </div>
@@ -198,7 +198,7 @@ export function OcrDemoView() {
               <svg className="w-4 h-4 text-[#55b9ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
               </svg>
-              Tải tài liệu mới lên MinIO
+              Tải tài liệu mới lên SeaweedFS
             </h2>
 
             <form onSubmit={handleUpload} className="space-y-3">
@@ -231,7 +231,7 @@ export function OcrDemoView() {
                 {uploading ? (
                   <>
                     <span className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                    <span>Đang nạp lên MinIO & Hàng đợi...</span>
+                    <span>Đang nạp lên SeaweedFS & Hàng đợi...</span>
                   </>
                 ) : (
                   <>
