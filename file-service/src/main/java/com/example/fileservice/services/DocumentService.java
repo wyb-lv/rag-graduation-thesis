@@ -63,7 +63,7 @@ public class DocumentService {
         try {
             documentRepository.save(doc);
         } catch (RuntimeException e) {
-            // Tránh object mồ côi trên MinIO
+            // Tránh object mồ côi trên SeaweedFS
             try {
                 fileStorage.delete(storedFileName);
             } catch (RuntimeException cleanupError) {

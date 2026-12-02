@@ -80,26 +80,28 @@ services:
       retries: 10
       start_period: 20s
 
-  # minio/minio đã bị gỡ khỏi Docker Hub và Quay; dùng bản Chainguard (miễn phí, chỉ có tag latest)
-  minio:
-    image: cgr.dev/chainguard/minio:latest
-    container_name: file-service-minio
+  # SeaweedFS: master + volume + filer + S3 gateway trong một process. file-service gọi qua S3 (8333);
+  # filer (8888) chỉ để duyệt file lúc dev, không có xác thực nên chỉ mở loopback.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56
+    container_name: file-service-seaweedfs
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    command: server -dir=/data -volume.max=0 -s3
     environment:
-      MINIO_ROOT_USER: ${MINIO_USER:-file_service}
-      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-file_service_secret}
+      AWS_ACCESS_KEY_ID: ${SEAWEEDFS_ACCESS_KEY:-file_service}
+      AWS_SECRET_ACCESS_KEY: ${SEAWEEDFS_SECRET_KEY:-file_service_secret}
     ports:
-      - "9000:9000"
-      - "9001:9001"   # Giao diện quản trị: http://localhost:9001
+      - "127.0.0.1:8333:8333"   # S3 API
+      - "127.0.0.1:8888:8888"   # Filer UI: http://localhost:8888
     volumes:
-      - minio_data:/data
+      - seaweedfs_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      # 127.0.0.1 chứ không phải localhost: localhost resolve ra ::1, S3 chỉ nghe IPv4
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8333/healthz"]
       interval: 10s
       timeout: 5s
       retries: 10
-      start_period: 10s
+      start_period: 15s
 
   qdrant:
     image: qdrant/qdrant:v1.19.1
@@ -180,7 +182,7 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      minio:
+      seaweedfs:
         condition: service_healthy
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-file:5432/${POSTGRES_DB:-file_service}
@@ -189,9 +191,9 @@ services:
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-file_service}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-secret}
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_USER:-file_service}
-      MINIO_SECRET_KEY: ${MINIO_PASSWORD:-file_service_secret}
+      SEAWEEDFS_ENDPOINT: http://seaweedfs:8333
+      SEAWEEDFS_ACCESS_KEY: ${SEAWEEDFS_ACCESS_KEY:-file_service}
+      SEAWEEDFS_SECRET_KEY: ${SEAWEEDFS_SECRET_KEY:-file_service_secret}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?đặt INTERNAL_TOKEN trong .env}   # /internal/** (ai-service bao ket qua OCR); header X-Internal-Token
     ports:
       - "127.0.0.1:8080:8080"   # chi loopback: file-service khong co xac thuc, ben ngoai di qua api-gateway
@@ -320,8 +322,8 @@ volumes:
     name: file-service_postgres_data
   rabbitmq_data:
     name: file-service_rabbitmq_data
-  minio_data:
-    name: file-service_minio_data
+  seaweedfs_data:
+    name: file-service_seaweedfs_data
   qdrant_storage:
     # QDRANT_VOLUME=model_qdrant_storage nếu đã có dữ liệu index từ trước (xem .env.example)
     name: ${QDRANT_VOLUME:-hsu_qdrant_data}

@@ -49,7 +49,7 @@ class DocumentReconcilerTest {
     void aDocumentWhoseDeletionFailedStaysInThePruneKeepList() throws Exception {
         when(documents.findAllBy()).thenReturn(List.of(doc(1, "a.pdf"), doc(2, "b.pdf")));
         when(storage.listObjectNames()).thenReturn(Set.of("a.pdf"));
-        doThrow(new StorageException("minio down", null)).when(documentService).deleteDocument(2L);
+        doThrow(new StorageException("storage down", null)).when(documentService).deleteDocument(2L);
 
         reconciler.reconcile();
 
@@ -57,9 +57,9 @@ class DocumentReconcilerTest {
     }
 
     @Test
-    void doesNothingWhenMinioCannotBeListed() throws Exception {
+    void doesNothingWhenStorageCannotBeListed() throws Exception {
         when(documents.findAllBy()).thenReturn(List.of(doc(1, "a.pdf"), doc(2, "b.pdf")));
-        when(storage.listObjectNames()).thenThrow(new StorageException("minio down", null));
+        when(storage.listObjectNames()).thenThrow(new StorageException("storage down", null));
 
         reconciler.reconcile();
 
