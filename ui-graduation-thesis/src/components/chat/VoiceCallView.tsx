@@ -138,8 +138,13 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
     const audio = await playAudioResponseStream(
       res,
       {
-        onPlayStart: () => {
-          if (!isMountedRef.current || signal?.aborted) return
+        onPlayStart: (playingAudio) => {
+          if (!isMountedRef.current || signal?.aborted) {
+            playingAudio.pause()
+            playingAudio.src = ''
+            return
+          }
+          audioElRef.current = playingAudio
           setPhase('speaking')
           startBargeInMonitor()
         },
@@ -349,9 +354,11 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
   const orbScale = phase === 'listening' ? 1 + volumeLevel * 0.35 : phase === 'speaking' ? 1.12 : 1
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-between py-14 px-6 bg-black text-white select-none">
+    <div className="flex-1 flex flex-col items-center justify-between py-14 px-6 bg-canvas text-fg select-none">
       <div className="text-center">
-        <p className="text-sm text-[#8e8e93] tracking-wide uppercase">Cuộc gọi trực tiếp • HSU AI</p>
+        <p className="text-xs font-semibold tracking-[0.12em] text-muted uppercase">
+          Cuộc gọi trực tiếp • HSU AI
+        </p>
       </div>
 
       <div className="flex flex-col items-center justify-center gap-8 my-auto">
@@ -359,39 +366,37 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
           <div
             className={`absolute inset-0 rounded-full transition-all duration-150 ${
               phase === 'speaking'
-                ? 'bg-blue-500/25 animate-ping'
+                ? 'bg-fg/15 animate-ping'
                 : phase === 'listening'
-                  ? 'bg-emerald-500/20'
-                  : 'bg-amber-500/15 animate-pulse'
+                  ? 'bg-fg/10'
+                  : 'bg-fg/5 animate-pulse'
             }`}
             style={{ transform: `scale(${orbScale * 1.15})` }}
           />
           <div
-            className={`relative w-32 h-32 rounded-full flex items-center justify-center shadow-2xl transition-transform duration-100 ${
-              phase === 'speaking'
-                ? 'bg-gradient-to-br from-blue-500 to-indigo-600'
-                : phase === 'listening'
-                  ? 'bg-gradient-to-br from-emerald-500 to-teal-600'
-                  : phase === 'thinking'
-                    ? 'bg-gradient-to-br from-amber-500 to-orange-600 animate-spin'
-                    : 'bg-[#2c2c2e]'
+            className={`relative w-32 h-32 rounded-full flex items-center justify-center shadow-lg transition-transform duration-100 ${
+              phase === 'speaking' || phase === 'listening'
+                ? 'bg-btn-primary-bg text-btn-primary-fg'
+                : phase === 'thinking'
+                  ? 'bg-panel text-fg border border-stroke-strong animate-pulse'
+                  : 'bg-panel text-fg border border-stroke-strong'
             }`}
             style={{ transform: `scale(${orbScale})` }}
           >
-            <svg className="w-12 h-12 text-white" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+            <svg className="w-12 h-12 text-current" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v18m-4-14v10m8-10v10M4 10v4m16-4v4" />
             </svg>
           </div>
         </div>
 
-        <div className="h-6 flex items-center gap-2 text-sm text-[#a1a1aa]">
+        <div className="h-6 flex items-center gap-2 text-sm text-muted">
           {phase === 'connecting' && <span>Đang kết nối cuộc gọi...</span>}
-          {phase === 'speaking' && <span className="text-blue-400">Trợ lý đang nói...</span>}
+          {phase === 'speaking' && <span className="text-fg font-medium">Trợ lý đang nói...</span>}
           {phase === 'listening' && (
-            <span className="text-emerald-400">{isMuted ? 'Đang tắt Mic' : 'Đang nghe bạn nói...'}</span>
+            <span className="text-fg font-medium">{isMuted ? 'Đang tắt Mic' : 'Đang nghe bạn nói...'}</span>
           )}
-          {phase === 'thinking' && <span className="text-amber-400">Đang xử lý...</span>}
-          {phase === 'error' && <span className="text-red-400">Không thể truy cập Mic hoặc kết nối máy chủ</span>}
+          {phase === 'thinking' && <span className="text-muted">Đang xử lý...</span>}
+          {phase === 'error' && <span className="text-red-500">Không thể truy cập Mic hoặc kết nối máy chủ</span>}
         </div>
       </div>
 
@@ -401,7 +406,9 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
           onClick={() => setIsMuted((m) => !m)}
           title={isMuted ? 'Bật lại Mic' : 'Tạm tắt Mic'}
           className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-            isMuted ? 'bg-white text-black' : 'bg-[#2c2c2e] text-white hover:bg-[#3a3a3c]'
+            isMuted
+              ? 'bg-btn-primary-bg text-btn-primary-fg'
+              : 'bg-btn-secondary-bg text-btn-secondary-fg border border-stroke-strong hover:bg-btn-secondary-hover'
           }`}
         >
           <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">

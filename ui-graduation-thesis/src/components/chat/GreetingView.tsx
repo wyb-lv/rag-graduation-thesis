@@ -10,7 +10,7 @@ export function GreetingView({ onSend, onSendVoice, disabled = false }: Greeting
   return (
     <main className="flex-1 flex flex-col items-center justify-center px-4 -mt-16">
       <div className="w-full max-w-[760px] flex flex-col items-center">
-        <h1 className="text-white text-[28px] font-medium tracking-tight mb-8">
+        <h1 className="text-fg text-[28px] font-medium tracking-tight mb-8">
           Tôi có thể giúp gì cho bạn?
         </h1>
         <ChatInput onSend={onSend} onSendVoice={onSendVoice} position="center" disabled={disabled} />

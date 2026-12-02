@@ -1,8 +1,17 @@
 <!DOCTYPE html>
-<html lang="vi" class="h-full bg-black">
+<html lang="vi" class="h-full">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        const saved = localStorage.getItem('color-scheme')
+        if (saved === 'light' || saved === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = saved
+        }
+      } catch {}
+    </script>
     <title>%VITE_APP_TITLE%</title>
   </head>
   <body class="h-full">

@@ -196,7 +196,7 @@ export async function askQuestionStream(
 }
 
 export interface AudioStreamCallbacks {
-  onPlayStart?: () => void
+  onPlayStart?: (audio: HTMLAudioElement) => void
   onEnded: () => void
   onBlobCollected?: (blob: Blob) => void
 }
@@ -245,7 +245,7 @@ async function playAudioFromBlob(
   try {
     await audio.play()
     if (!signal?.aborted) {
-      callbacks.onPlayStart?.()
+      callbacks.onPlayStart?.(audio)
     }
   } catch {
     cleanup(true)
@@ -409,7 +409,7 @@ export async function playAudioResponseStream(
               .play()
               .then(() => {
                 if (!aborted && !signal?.aborted) {
-                  callbacks.onPlayStart?.()
+                  callbacks.onPlayStart?.(audio)
                 }
               })
               .catch(() => {

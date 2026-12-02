@@ -1,18 +1,18 @@
-
 import { useChat } from '@/context/ChatContext'
+import { ThemeToggle } from '@/components/ui/Primitives'
 
 export function TopHeader() {
   const { activeView, setActiveView } = useChat()
 
   return (
-    <header className="h-14 flex items-center justify-end px-5 gap-3.5 flex-shrink-0 z-10">
+    <header className="h-14 flex items-center justify-end px-5 gap-3 flex-shrink-0 z-10 border-b border-stroke/60 bg-canvas">
       {activeView !== 'call' && (
         <button
           onClick={() => setActiveView('call')}
-          className="flex items-center gap-2 bg-[#1e3c66] hover:bg-[#274d82] text-white text-[13.5px] font-medium transition-colors py-1.5 px-3.5 rounded-full border border-white/15 cursor-pointer"
+          className="button button--secondary !min-h-[34px] !py-1.5 !px-3.5 !text-[13px]"
           type="button"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24" aria-hidden="true">
             <path
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -22,6 +22,7 @@ export function TopHeader() {
           <span>Gọi trực tiếp</span>
         </button>
       )}
+      <ThemeToggle />
     </header>
   )
 }

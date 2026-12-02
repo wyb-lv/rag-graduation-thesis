@@ -189,19 +189,19 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
       {/* Chip hiển thị file âm thanh đã chọn (Luồng 1) */}
       {attachedAudio && (
         <div className="mb-2 flex items-center gap-2">
-          <div className="inline-flex items-center gap-2.5 bg-[#1e3c66] text-white text-xs px-3 py-1.5 rounded-full border border-white/15 shadow-sm">
+          <div className="inline-flex items-center gap-2.5 bg-panel text-fg text-xs px-3 py-1.5 rounded-full border border-stroke-strong shadow-xs">
             <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 18V5l12-2v13" />
               <circle cx="6" cy="18" r="3" />
               <circle cx="18" cy="16" r="3" />
             </svg>
             <span className="truncate max-w-[220px] font-medium">{attachedAudio.file.name}</span>
-            <span className="text-white/80 font-mono">({formatSec(attachedAudio.duration)})</span>
+            <span className="text-muted font-mono">({formatSec(attachedAudio.duration)})</span>
             <button
               type="button"
               onClick={() => setAttachedAudio(null)}
               title="Bỏ chọn file âm thanh"
-              className="ml-1 hover:text-red-300 transition-colors cursor-pointer"
+              className="ml-1 text-muted hover:text-red-500 transition-colors cursor-pointer"
             >
               ✕
             </button>
@@ -211,21 +211,21 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
 
       {/* Thông báo lỗi nhỏ nếu có */}
       {errorBanner && (
-        <div className="mb-2 text-xs text-red-400 px-3 flex items-center justify-between">
+        <div className="mb-2 text-xs text-red-500 px-3 flex items-center justify-between">
           <span>{errorBanner}</span>
-          <button type="button" onClick={() => setErrorBanner(null)} className="text-red-300 hover:text-white ml-2">
+          <button type="button" onClick={() => setErrorBanner(null)} className="text-muted hover:text-fg ml-2">
             ✕
           </button>
         </div>
       )}
 
       <div
-        className={`w-full bg-[#212121] rounded-full h-[52px] px-3.5 flex items-center justify-between border transition-colors ${
+        className={`w-full bg-surface rounded-full h-[52px] px-3.5 flex items-center justify-between border transition-colors ${
           isRecording
-            ? 'border-red-500/80'
+            ? 'border-red-500'
             : isBusy
-              ? 'opacity-70 cursor-not-allowed border-transparent'
-              : 'border-transparent focus-within:border-[#383838]'
+              ? 'opacity-70 cursor-not-allowed border-stroke'
+              : 'border-stroke focus-within:border-stroke-strong'
         }`}
       >
         {/* Input chọn file âm thanh ẩn (Luồng 1) */}
@@ -245,7 +245,7 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
             title="Đính kèm file âm thanh (.wav, .mp3, .m4a...)"
             disabled={isBusy || isRecording}
             onClick={() => fileInputRef.current?.click()}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#9e9e9e] hover:text-white hover:bg-[#303030] transition-colors disabled:opacity-40 cursor-pointer flex-shrink-0"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-fg hover:bg-hover transition-colors disabled:opacity-40 cursor-pointer flex-shrink-0"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
@@ -254,7 +254,7 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
 
           <input
             ref={inputRef}
-            className="w-full bg-transparent border-0 text-[15px] text-white placeholder-[#858585] focus:outline-none focus:ring-0 p-0 font-normal leading-normal text-left disabled:cursor-not-allowed"
+            className="w-full bg-transparent border-0 text-[15px] text-fg placeholder:text-muted focus:outline-none focus:ring-0 p-0 font-normal leading-normal text-left disabled:cursor-not-allowed"
             placeholder={placeholderText}
             type="text"
             value={value}
@@ -275,7 +275,7 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
             className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
               isRecording
                 ? 'bg-red-500 text-white animate-pulse'
-                : 'text-[#9e9e9e] hover:text-white hover:bg-[#303030] disabled:opacity-40'
+                : 'text-muted hover:text-fg hover:bg-hover disabled:opacity-40'
             }`}
           >
             {isRecording ? (

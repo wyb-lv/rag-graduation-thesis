@@ -78,6 +78,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const sessionIds = useRef(new Map<string, string>())
   // Tăng mỗi lần chọn / mở chat mới: kết quả nạp tin nhắn của lần chọn cũ (về trễ) không được ghi đè màn hình hiện tại
   const navSeq = useRef(0)
+  const voiceUrlsRef = useRef<string[]>([])
 
   const [currentMessages, setCurrentMessages] = useState<Message[]>([])
 
@@ -97,6 +98,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
 
   const logout = () => {
+    voiceUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+    voiceUrlsRef.current = []
     localStorage.removeItem('accessToken')
     localStorage.removeItem('refreshToken')
     localStorage.removeItem('username')
@@ -179,7 +182,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setRightSidebarTab('hidden')
   }
 
+  const updateConvMessage = (chatId: string, msgId: string, updater: (msg: Message) => Message) => {
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === chatId ? { ...c, messages: c.messages.map((m) => (m.id === msgId ? updater(m) : m)) } : c
+      )
+    )
+  }
+
   const sendMessage = async (content: string) => {
+    const seq = navSeq.current
     const userMsg: Message = { id: `user-${Date.now()}`, role: 'user', content }
     const botMsgId = `assistant-${Date.now()}`
     const botMsgPlaceholder: Message = { id: botMsgId, role: 'assistant', content: '', sources: [] }
@@ -197,6 +209,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         messages: updatedMessages,
       }
       setConversations((prev) => [newConv, ...prev])
+    } else {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === currentChatId ? { ...c, messages: [...c.messages, userMsg, botMsgPlaceholder] } : c))
+      )
     }
     const chatId = currentChatId
     let accumulatedContent = ''
@@ -206,16 +222,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         onSession: (sessionId) => sessionIds.current.set(chatId, sessionId),
         onSources: (incomingSources) => {
           latestSources = incomingSources
-          setSources(incomingSources)
-          setCurrentMessages((prev) =>
-            prev.map((msg) => (msg.id === botMsgId ? { ...msg, sources: incomingSources } : msg))
-          )
+          if (seq === navSeq.current) {
+            setSources(incomingSources)
+            setCurrentMessages((prev) =>
+              prev.map((msg) => (msg.id === botMsgId ? { ...msg, sources: incomingSources } : msg))
+            )
+          }
+          updateConvMessage(chatId, botMsgId, (msg) => ({ ...msg, sources: incomingSources }))
         },
         onDelta: (deltaText) => {
           accumulatedContent += deltaText
-          setCurrentMessages((prev) =>
-            prev.map((msg) => (msg.id === botMsgId ? { ...msg, content: accumulatedContent } : msg))
-          )
+          if (seq === navSeq.current) {
+            setCurrentMessages((prev) =>
+              prev.map((msg) => (msg.id === botMsgId ? { ...msg, content: accumulatedContent } : msg))
+            )
+          }
         },
       }, undefined, sessionIds.current.get(chatId))
 
@@ -225,19 +246,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         content: accumulatedContent,
         sources: latestSources,
       }
-
-      const finalConversationMessages = [...currentMessages, userMsg, finalBotMsg]
-      setConversations((prev) =>
-        prev.map((c) => (c.id === currentChatId ? { ...c, messages: finalConversationMessages } : c))
-      )
+      updateConvMessage(chatId, botMsgId, () => finalBotMsg)
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Có lỗi xảy ra'
       const errorContent = `${accumulatedContent ? `${accumulatedContent}\n\n` : ''}Xin lỗi, đã xảy ra lỗi: ${errMsg}`
       const errorMsg: Message = { id: botMsgId, role: 'assistant', content: errorContent, sources: latestSources }
-      setCurrentMessages((prev) => prev.map((msg) => (msg.id === botMsgId ? errorMsg : msg)))
-      setConversations((prev) =>
-        prev.map((c) => (c.id === currentChatId ? { ...c, messages: [...currentMessages, userMsg, errorMsg] } : c))
-      )
+      if (seq === navSeq.current) {
+        setCurrentMessages((prev) => prev.map((msg) => (msg.id === botMsgId ? errorMsg : msg)))
+      }
+      updateConvMessage(chatId, botMsgId, () => errorMsg)
     } finally {
       setIsLoading(false)
     }
@@ -249,7 +266,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
    * - Gửi file lên POST /ask/voice/stream để server tách chữ và gọi thẳng sang ask/stream.
    */
   const sendVoiceMessage = async (file: File, durationSec: number) => {
+    const seq = navSeq.current
     const audioUrl = URL.createObjectURL(file)
+    voiceUrlsRef.current.push(audioUrl)
     const userMsgId = `user-voice-${Date.now()}`
     const userMsg: Message = {
       id: userMsgId,
@@ -275,6 +294,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         messages: updatedMessages,
       }
       setConversations((prev) => [newConv, ...prev])
+    } else {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === currentChatId ? { ...c, messages: [...c.messages, userMsg, botMsgPlaceholder] } : c))
+      )
     }
 
     const chatId = currentChatId
@@ -286,10 +309,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         onSession: (sessionId) => sessionIds.current.set(chatId, sessionId),
         onTranscription: (transcribedText) => {
           if (transcribedText) {
+            if (seq === navSeq.current) {
+              setCurrentMessages((prev) =>
+                prev.map((msg) => (msg.id === userMsgId ? { ...msg, content: transcribedText } : msg))
+              )
+            }
             setConversations((prev) =>
               prev.map((c) =>
-                c.id === currentChatId && c.title.startsWith('Tin nhắn thoại')
-                  ? { ...c, title: transcribedText.slice(0, 30) }
+                c.id === chatId
+                  ? {
+                      ...c,
+                      title: c.title.startsWith('Tin nhắn thoại') ? transcribedText.slice(0, 30) : c.title,
+                      messages: c.messages.map((m) => (m.id === userMsgId ? { ...m, content: transcribedText } : m)),
+                    }
                   : c
               )
             )
@@ -297,16 +329,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         },
         onSources: (incomingSources) => {
           latestSources = incomingSources
-          setSources(incomingSources)
-          setCurrentMessages((prev) =>
-            prev.map((msg) => (msg.id === botMsgId ? { ...msg, sources: incomingSources } : msg))
-          )
+          if (seq === navSeq.current) {
+            setSources(incomingSources)
+            setCurrentMessages((prev) =>
+              prev.map((msg) => (msg.id === botMsgId ? { ...msg, sources: incomingSources } : msg))
+            )
+          }
+          updateConvMessage(chatId, botMsgId, (msg) => ({ ...msg, sources: incomingSources }))
         },
         onDelta: (deltaText) => {
           accumulatedContent += deltaText
-          setCurrentMessages((prev) =>
-            prev.map((msg) => (msg.id === botMsgId ? { ...msg, content: accumulatedContent } : msg))
-          )
+          if (seq === navSeq.current) {
+            setCurrentMessages((prev) =>
+              prev.map((msg) => (msg.id === botMsgId ? { ...msg, content: accumulatedContent } : msg))
+            )
+          }
         },
       }, {}, sessionIds.current.get(chatId))
 
@@ -316,19 +353,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         content: accumulatedContent,
         sources: latestSources,
       }
-
-      const finalConversationMessages = [...currentMessages, userMsg, finalBotMsg]
-      setConversations((prev) =>
-        prev.map((c) => (c.id === currentChatId ? { ...c, messages: finalConversationMessages } : c))
-      )
+      updateConvMessage(chatId, botMsgId, () => finalBotMsg)
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Có lỗi xảy ra khi xử lý file âm thanh'
       const errorContent = `${accumulatedContent ? `${accumulatedContent}\n\n` : ''}Xin lỗi, đã xảy ra lỗi: ${errMsg}`
       const errorMsg: Message = { id: botMsgId, role: 'assistant', content: errorContent, sources: latestSources }
-      setCurrentMessages((prev) => prev.map((msg) => (msg.id === botMsgId ? errorMsg : msg)))
-      setConversations((prev) =>
-        prev.map((c) => (c.id === currentChatId ? { ...c, messages: [...currentMessages, userMsg, errorMsg] } : c))
-      )
+      if (seq === navSeq.current) {
+        setCurrentMessages((prev) => prev.map((msg) => (msg.id === botMsgId ? errorMsg : msg)))
+      }
+      updateConvMessage(chatId, botMsgId, () => errorMsg)
     } finally {
       setIsLoading(false)
     }

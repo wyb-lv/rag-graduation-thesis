@@ -1,14 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { useChat } from '@/context/ChatContext'
+import { ThemeToggle } from '@/components/ui/Primitives'
 import { changePasswordApi, loginApi, type LoginResponse } from '@/services/authService'
 
 export function AuthScreen() {
   const { loginSuccess } = useChat()
-  // Form states
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [khoa, setKhoa] = useState('')
-  // Đăng nhập bằng mật khẩu tạm (admin cấp / đặt lại): phải đổi mật khẩu rồi mới vào hệ thống
   const [pending, setPending] = useState<LoginResponse | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -21,23 +20,23 @@ export function AuthScreen() {
     setErrorMessage(null)
 
     if (!username.trim() || !password.trim()) {
-      setErrorMessage('Vui lòng điền đầy đủ thông tin.')
+      setErrorMessage('Vui lòng điền đầy đủ tên đăng nhập và mật khẩu.')
       return
     }
 
     setLoading(true)
     try {
       const res = await loginApi(username.trim(), password)
-      if (khoa) localStorage.setItem('khoa', khoa)
+      if (khoa.trim()) localStorage.setItem('khoa', khoa.trim())
       else localStorage.removeItem('khoa')
+
       if (res.mustChangePassword) {
         setPending(res)
         return
       }
       loginSuccess(res.accessToken, res.username)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Đã có lỗi xảy ra khi xác thực'
-      setErrorMessage(msg)
+      setErrorMessage(err instanceof Error ? err.message : 'Đã có lỗi xảy ra khi xác thực.')
     } finally {
       setLoading(false)
     }
@@ -67,146 +66,151 @@ export function AuthScreen() {
       if (pending.refreshToken) localStorage.setItem('refreshToken', pending.refreshToken)
       loginSuccess(pending.accessToken, pending.username)
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Đã có lỗi xảy ra khi đổi mật khẩu')
+      setErrorMessage(err instanceof Error ? err.message : 'Đã có lỗi xảy ra khi đổi mật khẩu.')
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen w-full bg-black text-white flex flex-col justify-center items-center p-4 selection:bg-[#55b9ff]/30">
-      {/* Background radial glow */}
-      <div className="fixed inset-0 pointer-events-none bg-[radial-gradient(circle_at_50%_20%,rgba(85,185,255,0.08),transparent_50%)]" />
+    <div className="min-h-dvh w-full bg-canvas text-fg flex flex-col justify-center">
+      <div className="fixed top-3 right-5 z-20">
+        <ThemeToggle />
+      </div>
 
-      <div className="relative w-full max-w-md bg-[#181818] border border-white/10 rounded-2xl p-6 sm:p-8 shadow-2xl backdrop-blur-sm">
-        {/* Brand Header */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[#55b9ff]/10 text-[#55b9ff] mb-3 border border-[#55b9ff]/20">
-            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 004 11m0 0a8.003 8.003 0 0115.357-2m1.571 2a8.006 8.006 0 01-.84 3.55" />
-            </svg>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-white">
-            Trợ lý AI ĐH Hoa Sen
-          </h1>
-          <p className="text-xs text-[#8e8e8e] mt-1">
-            {pending ? 'Bạn đang dùng mật khẩu tạm — hãy đặt mật khẩu mới để tiếp tục' : 'Hệ thống Tra cứu Quy chế, Quét OCR & Hỏi đáp RAG'}
-          </p>
-        </div>
+      <section className="account-page" aria-labelledby="auth-title">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+          Trợ lý AI Đại học Hoa Sen
+        </p>
+        <h1 id="auth-title" className="mt-2 text-2xl sm:text-3xl font-semibold tracking-tight">
+          {pending ? 'Đổi mật khẩu lần đầu' : 'Đăng nhập'}
+        </h1>
+        <p className="mt-2 text-sm text-muted leading-relaxed">
+          {pending
+            ? 'Tài khoản đang sử dụng mật khẩu tạm. Vui lòng đặt mật khẩu mới để tiếp tục.'
+            : 'Tra cứu quy chế học vụ, trích xuất tài liệu OCR và hỏi đáp thông minh.'}
+        </p>
 
-        {/* Error notification */}
         {errorMessage && (
-          <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
-            <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span>{errorMessage}</span>
+          <div role="alert" className="notice-banner notice-banner--error mt-5">
+            {errorMessage}
           </div>
         )}
 
-        {/* Form */}
         {pending ? (
-          <form onSubmit={handleChangePassword} className="space-y-4">
+          <form onSubmit={handleChangePassword} noValidate className="mt-7 flex flex-col gap-5">
             <div>
-              <label className="block text-xs font-medium text-[#b4b4b4] mb-1.5">
+              <label htmlFor="new-password" className="field-label required-label">
                 Mật khẩu mới (8–72 ký tự)
               </label>
               <input
+                id="new-password"
                 type="password"
                 required
                 autoFocus
+                minLength={8}
+                maxLength={72}
                 autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full bg-[#212121] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-[#666] focus:outline-none focus:border-[#55b9ff] focus:ring-1 focus:ring-[#55b9ff] transition-all"
+                className="field-input"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#b4b4b4] mb-1.5">
-                Nhập lại mật khẩu mới
+              <label htmlFor="confirm-password" className="field-label required-label">
+                Xác nhận mật khẩu mới
               </label>
               <input
+                id="confirm-password"
                 type="password"
                 required
+                minLength={8}
+                maxLength={72}
                 autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full bg-[#212121] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-[#666] focus:outline-none focus:border-[#55b9ff] focus:ring-1 focus:ring-[#55b9ff] transition-all"
+                className="field-input"
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full mt-2 py-2.5 px-4 bg-[#55b9ff] hover:bg-[#43a5e8] text-black font-semibold rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-[#55b9ff]/10"
-            >
-              {loading ? (
-                <span className="inline-block w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" />
-              ) : (
-                'Đổi mật khẩu và vào hệ thống'
-              )}
+            <button type="submit" disabled={loading} className="button button--primary w-full mt-1">
+              {loading ? 'Đang xử lý…' : 'Đổi mật khẩu và vào hệ thống'}
             </button>
+
+            <div>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => {
+                  setPending(null)
+                  setNewPassword('')
+                  setConfirmPassword('')
+                  setErrorMessage(null)
+                }}
+              >
+                Quay lại đăng nhập
+              </button>
+            </div>
           </form>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="mt-7 flex flex-col gap-5">
             <div>
-              <label className="block text-xs font-medium text-[#b4b4b4] mb-1.5">
+              <label htmlFor="login-username" className="field-label required-label">
                 Tên đăng nhập
               </label>
               <input
+                id="login-username"
                 type="text"
                 required
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="VD: sinhvien_k22"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="VD: sinhvien_k22"
-                className="w-full bg-[#212121] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-[#666] focus:outline-none focus:border-[#55b9ff] focus:ring-1 focus:ring-[#55b9ff] transition-all"
+                className="field-input"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#b4b4b4] mb-1.5">
+              <label htmlFor="login-password" className="field-label required-label">
                 Mật khẩu
               </label>
               <input
+                id="login-password"
                 type="password"
                 required
+                autoComplete="current-password"
+                placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-[#212121] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-[#666] focus:outline-none focus:border-[#55b9ff] focus:ring-1 focus:ring-[#55b9ff] transition-all"
+                className="field-input"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#b4b4b4] mb-1.5">
-                Khóa (không bắt buộc)
+              <label htmlFor="login-khoa" className="field-label">
+                Khóa nhập học (không bắt buộc)
               </label>
               <input
+                id="login-khoa"
                 type="number"
-                min={2000}
+                min={10}
                 max={2100}
+                placeholder="VD: 2024 (lọc quy định theo khóa của bạn)"
                 value={khoa}
                 onChange={(e) => setKhoa(e.target.value)}
-                placeholder="VD: 2024 — để chỉ xem quy định áp dụng cho khóa của bạn"
-                className="w-full bg-[#212121] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-[#666] focus:outline-none focus:border-[#55b9ff] focus:ring-1 focus:ring-[#55b9ff] transition-all"
+                className="field-input"
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full mt-2 py-2.5 px-4 bg-[#55b9ff] hover:bg-[#43a5e8] text-black font-semibold rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-[#55b9ff]/10"
-            >
-              {loading ? (
-                <span className="inline-block w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" />
-              ) : (
-                'Đăng nhập hệ thống'
-              )}
+            <button type="submit" disabled={loading} className="button button--primary w-full mt-1">
+              {loading ? 'Đang đăng nhập…' : 'Đăng nhập'}
             </button>
           </form>
         )}
-      </div>
+      </section>
     </div>
   )
 }
