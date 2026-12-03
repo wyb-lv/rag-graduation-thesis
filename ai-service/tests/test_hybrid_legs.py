@@ -58,13 +58,13 @@ def test_default_config_sends_the_expected_hybrid_request(stub, monkeypatch):
     assert collection == cfg.QDRANT_COLLECTION
     assert kwargs == dict(
         prefetch=[
-            models.Prefetch(query=[1.0] * 1024, using="dense", filter=flt, limit=20, params=ef),
+            models.Prefetch(query=[1.0] * 1024, using="dense", filter=flt, limit=cfg.TOP_K_RETRIEVAL, params=ef),
             models.Prefetch(
-                query=models.SparseVector(indices=[10, 20], values=[0.5, 0.25]), using="bm25", filter=flt, limit=20
+                query=models.SparseVector(indices=[10, 20], values=[0.5, 0.25]), using="bm25", filter=flt, limit=cfg.TOP_K_RETRIEVAL
             ),
         ],
         query=models.FusionQuery(fusion=models.Fusion.RRF),
-        limit=20,
+        limit=cfg.TOP_K_RETRIEVAL,
         with_payload=True,
     )
 
@@ -85,7 +85,7 @@ def test_the_same_filter_reaches_every_leg(stub, monkeypatch, legs):
     assert [p.using for p in prefetch] == [cfg.HYBRID_LEG_VECTORS[leg] for leg in legs]
     assert all(p.filter is prefetch[0].filter for p in prefetch)  # cùng một đối tượng filter
     assert all(p.filter == flt for p in prefetch)
-    assert all(p.limit == 20 for p in prefetch) and kwargs["limit"] == 20  # prefetch >= limit ngoài
+    assert all(p.limit == cfg.TOP_K_RETRIEVAL for p in prefetch) and kwargs["limit"] == cfg.TOP_K_RETRIEVAL  # prefetch >= limit ngoài
     assert kwargs["query"] == models.FusionQuery(fusion=models.Fusion.RRF)
 
 

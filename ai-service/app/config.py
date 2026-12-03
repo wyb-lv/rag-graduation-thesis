@@ -61,7 +61,7 @@ EMBED_DIM = 1024
 # Cau hinh HNSW cua collection moi (qdrant_setup.create_collection), da benchmark truoc day.
 HNSW_M = 32
 HNSW_EF_CONSTRUCT = 200
-HNSW_EF = 128  # efSearch: lon hon -> recall cao hon, cham hon
+HNSW_EF = 64  # efSearch: lon hon -> recall cao hon, cham hon. Chi co tac dung khi Qdrant duyet do thi (segment lon hon full_scan_threshold)
 # Mac dinh Qdrant chi dung do thi HNSW khi segment >= 20000 KB, nho hon thi quet tuan tu.
 # Ha nguong xuong de tap nho nay van duoc dung do thi HNSW that.
 INDEXING_THRESHOLD = 1
@@ -79,7 +79,7 @@ FIELD_KHOA_DEN = "khoa_den"
 FIELD_LOAI_VAN_BAN = "loai_van_ban"
 
 # ---- Pipeline ----
-TOP_K_RETRIEVAL = 20
+TOP_K_RETRIEVAL = 10  # so ung vien moi nhanh va dua vao reranker; hybrid K=10 khong kem K=20, rerank nhanh gan gap doi
 TOP_K_RERANK = 5  # so doan dua vao ngu canh LLM
 
 # Ten nhanh -> ten vector trong collection Qdrant
