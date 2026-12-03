@@ -36,7 +36,7 @@ Cau hinh tap trung o `config.py`. Bon bien cu doc tu moi truong (`.env` cua ai-s
 | `OCR_SCAN_IMAGE_COVER` | `0.5` | Trang PDF co anh phu tu ti le nay tro len (hoac khong co chu hien thi) coi la scan; con lai doc thang lop chu |
 | `OCR_IGNORE_LABELS` | `header,header_image,footer,footer_image,aside_text` | Nhan khoi layout khong dua vao van ban (dau / chan trang). `number` khong nam o day vi layout gan nhan do cho ca gia tri that (vd "Tong so tin chi tich luy: 120") |
 | `OCR_PAGE_NUMBER_MARGIN` | `0.1` | So trang = khoi `number` nam trong ty le chieu cao nay o dau / cuoi trang va khong chung hang voi khoi nao khac; chi khoi nay bi bo |
-| `TOP_K_RETRIEVAL` / `TOP_K_RERANK` | `20` / `5` | So ung vien lay tu Qdrant / so doan dua vao LLM |
+| `TOP_K_RETRIEVAL` / `TOP_K_RERANK` | `10` / `5` | So ung vien lay tu Qdrant / so doan dua vao LLM |
 | `QDRANT_URL` / `QDRANT_COLLECTION` | `http://localhost:6333` / `quy_dinh_hybrid_v3` | v3 = dense Vietnamese_Embedding_v2. Doi model embedding thi doi ten collection va embed lai moi tai lieu (vector hai model deu 1024 chieu nen tron chung mot collection khong bao loi nhung xep hang sai). `quy_dinh_hybrid_v2` (BGE-M3) la ban cu, khong con dung |
 | `EMBED_DEVICE` / `RERANK_DEVICE` | tu chon | `cuda:0` hoac `cpu`. Dat `RERANK_DEVICE=cpu` de nhuong ~1.1GB VRAM |
 | `RERANK_MODEL` / `RERANK_REVISION` | `Horizon-Labs/multilingual-reranker-base` / commit da ghim | Reranker CrossEncoder (sentence-transformers); weights, config, tokenizer lay dung revision nay. `RERANK_MODEL` co the la thu muc local |
@@ -45,7 +45,7 @@ Cau hinh tap trung o `config.py`. Bon bien cu doc tu moi truong (`.env` cua ai-s
 | `EMBED_BATCH_SIZE` / `EMBED_MAX_LENGTH` | `16` / `768` | Tu dong giam batch khi OOM |
 | `RERANK_BATCH_SIZE` / `RERANK_MAX_LENGTH` | `16` / `512` | So cap (cau hoi, doan) cham mot luot (chia doi khi OOM) / so token toi da cua ca cap, phan thua bi cat |
 | `RERANK_MIN_SCORE` | `0.2` | Diem rerank (sigmoid, 0..1) toi thieu cua mot doan; `0` de tat |
-| `HNSW_EF` | `128` | efSearch cua nhanh dense |
+| `HNSW_EF` | `64` | efSearch cua nhanh dense |
 | `HYBRID_LEGS` | `dense,bm25` | Cac nhanh cua pipeline hybrid, lay tu `dense`, `bm25` (phan cach bang dau phay). Ten khac thi truy van bao `ValueError` |
 | `PAYLOAD_FIELD_LOAI_VAN_BAN` | `loai_van_ban` | Ten field payload dung de loc theo `loai_van_ban` |
 | `PAYLOAD_FIELD_KHO`, `..._DOI_TUONG`, `..._HIEU_LUC_TU`, `..._HIEU_LUC_DEN` | `kho`, `doi_tuong`, `hieu_luc_tu`, `hieu_luc_den` | Ten field payload dung de index/loc |

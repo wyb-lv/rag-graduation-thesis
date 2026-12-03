@@ -192,13 +192,13 @@ def stub(monkeypatch):
 def test_two_sentences_become_one_flat_rrf_over_dense_and_sparse_of_both(stub):
     qm.retrieve("cau goc", alt_question="cau viet lai")
     flt, ef = qm.build_filter(), models.SearchParams(hnsw_ef=cfg.HNSW_EF)
-    dense = models.Prefetch(query=[1.0] * 1024, using="dense", filter=flt, limit=20, params=ef)
-    sparse = models.Prefetch(query=models.SparseVector(indices=[10, 20], values=[0.5, 0.25]), using="bm25", filter=flt, limit=20)
+    dense = models.Prefetch(query=[1.0] * 1024, using="dense", filter=flt, limit=cfg.TOP_K_RETRIEVAL, params=ef)
+    sparse = models.Prefetch(query=models.SparseVector(indices=[10, 20], values=[0.5, 0.25]), using="bm25", filter=flt, limit=cfg.TOP_K_RETRIEVAL)
     [(collection, kwargs)] = stub.qdrant.calls
     assert collection == cfg.QDRANT_COLLECTION
     # bon danh sach (dense, sparse cua cau goc; dense, sparse cua cau viet lai) vao MOT lan RRF, khong long nhau
     assert kwargs == dict(
-        prefetch=[dense, sparse, dense, sparse], query=models.FusionQuery(fusion=models.Fusion.RRF), limit=20, with_payload=True
+        prefetch=[dense, sparse, dense, sparse], query=models.FusionQuery(fusion=models.Fusion.RRF), limit=cfg.TOP_K_RETRIEVAL, with_payload=True
     )
     assert stub.encoded == ["cau goc", "cau viet lai"]
 

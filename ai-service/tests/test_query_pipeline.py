@@ -48,11 +48,11 @@ def test_hybrid_mode_prefetches_dense_and_sparse_with_rrf(stub):
     qm.retrieve("cau hoi")
     _, kw = stub.qdrant.calls[0]
     dense, sparse = kw["prefetch"]
-    assert (dense.using, dense.limit) == ("dense", 20)
-    assert (sparse.using, sparse.limit) == ("bm25", 20)
+    assert (dense.using, dense.limit) == ("dense", cfg.TOP_K_RETRIEVAL)
+    assert (sparse.using, sparse.limit) == ("bm25", cfg.TOP_K_RETRIEVAL)
     assert sparse.query.indices == [10, 20] and sparse.query.values == [0.5, 0.25]
     assert kw["query"] == models.FusionQuery(fusion=models.Fusion.RRF)
-    assert kw["limit"] == 20
+    assert kw["limit"] == cfg.TOP_K_RETRIEVAL
     assert dense.filter is not None and sparse.filter is not None  # filter nam trong tung prefetch
 
 
