@@ -5,7 +5,7 @@
   - RabbitMQ consumer: nhận job từ file-service sau khi OCR xong
 
 Mỗi tài liệu được làm sạch và chia chunk theo Chương/Điều/khoản (xem chunker.py), encode bằng model embedding (EMBED_MODEL, dense, sentence-transformers) và tính vector BM25 (bm25.py),
-rồi upsert vào Qdrant collection `quy_dinh_hybrid_v3`.
+rồi upsert vào Qdrant collection `quy_dinh_hybrid_v4`.
 """
 import logging
 import uuid
