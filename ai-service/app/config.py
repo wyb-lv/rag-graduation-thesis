@@ -1,4 +1,4 @@
-"""Cau hinh tap trung cho pipeline RAG hybrid (Vietnamese_Embedding_v2 dense + BM25 -> Qdrant RRF -> reranker -> Groq Qwen).
+"""Cau hinh tap trung cho pipeline RAG hybrid (BGE-M3 dense + BM25 -> Qdrant RRF -> reranker -> Groq Qwen).
 
 Bon bien doc tu moi truong (file .env, `environment` cua docker-compose, ENV cua Dockerfile):
 GROQ_API_KEY, GROQ_QWEN_MODEL, QDRANT_URL, GROQ_CACHE_DIR; cong them cac bien ROUTER_* / SESSION_* / GEMINI_API_KEY / MONGODB_*
@@ -21,9 +21,9 @@ def _env(name, default, cast=str):
 
 
 # ---- Model (tai mot lan moi tien trinh, xem encoders.py) ----
-EMBED_MODEL = "AITeamVN/Vietnamese_Embedding_v2"  # fine-tune BGE-M3 cho tieng Viet (1024 chieu, Apache-2.0); khong can tien to cau hoi/doan
+EMBED_MODEL = "BAAI/bge-m3"  # da ngon ngu (1024 chieu, MIT); khong can tien to cau hoi/doan
 # Ghim revision: vector trong Qdrant phai cung model voi luc truy van, ban moi cua repo se lam lech khong gian vector.
-EMBED_REVISION = "18b44161e041bf1d3a333ab5144b5b7b93f914d2"
+EMBED_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 # Reranker CrossEncoder (sentence-transformers): mmBERT-base (ModernBERT, 308M) chung cat tu Qwen3-Reranker-4B, da ngon ngu
 # (co tieng Viet), giay phep Apache-2.0. Huan luyen o 384 token/cap, model card van dung max_length 512.
 RERANK_MODEL = "Horizon-Labs/multilingual-reranker-base"
@@ -38,7 +38,7 @@ RERANK_DEVICE = None
 # Khi CUDA OOM ngay ca khi chi cham 1 doan/lan: chuyen reranker sang CPU thay vi bao loi.
 RERANK_CPU_ON_OOM = False
 EMBED_BATCH_SIZE = 16
-EMBED_MAX_LENGTH = 768  # chunk dai nhat ~720 token voi OCR hien tai (model huan luyen toi da 2048 token/doan); 512 cu chi cat ~1% chunk (12/1205)
+EMBED_MAX_LENGTH = 768  # chunk dai nhat ~720 token voi OCR hien tai (BGE-M3 toi da 8192); 512 cu chi cat ~1% chunk (12/1205)
 # So cap (cau hoi, doan) cham trong mot luot chay model; khi OOM thi chia doi. Moi cap cham doc lap nen batch khong doi diem.
 RERANK_BATCH_SIZE = 16
 RERANK_MAX_LENGTH = 512  # token toi da cua ca cap (cau hoi + doan), phan thua bi cat; de vua VRAM 4GB
@@ -50,9 +50,9 @@ WARMUP_WAIT_S = _env("WARMUP_WAIT_S", 900.0, float)
 
 # ---- Qdrant ----
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
-# dense (EMBED_MODEL) + bm25. Doi EMBED_MODEL thi doi ten collection (v3 = Vietnamese_Embedding_v2; v2 = BGE-M3) va embed lai tat ca tai lieu:
+# dense (EMBED_MODEL) + bm25. Doi EMBED_MODEL thi doi ten collection (v4 = BGE-M3; v3 = Vietnamese_Embedding_v2) va embed lai tat ca tai lieu:
 # vector hai model cung 1024 chieu nen tron chung mot collection se khong bao loi nhung xep hang sai.
-QDRANT_COLLECTION = "quy_dinh_hybrid_v3"
+QDRANT_COLLECTION = "quy_dinh_hybrid_v4"
 # Collection dense-only cu: app khong con doc hay ghi; chi tests/test_qdrant_hybrid.py kiem tra no khong bi dong toi.
 QDRANT_LEGACY_COLLECTION = "paragraphs"
 DENSE_VECTOR_NAME = "dense"
