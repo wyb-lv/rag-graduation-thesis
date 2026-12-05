@@ -124,6 +124,7 @@ def test_hybrid_query_fuses_dense_and_sparse_with_rrf(client, make_collection, m
         *fillers,
     ])
     stub_query(monkeypatch, unit((0, 1)), {"10": 1.0})
+    monkeypatch.setattr(cfg, "TOP_K_RETRIEVAL", 20)  # ca 14 diem phai la ung vien, khong phu thuoc gia tri production
 
     hybrid = qm.retrieve("q")
     # RRF: 3 = 1/62 + 1/62 > 2 = 1/61 + ~1/73 > 1 = 1/61 > cac diem dem; 4 khong co o sparse nen cuoi cung
