@@ -5,14 +5,10 @@
 server_tokens off;
 client_max_body_size 0;   # mặc định nginx chỉ cho 1m; dung lượng upload do file-service quyết định (max-file-size: -1)
 
-upstream gateway {
-    zone gateway 64k;
-    # DNS nhúng của Docker trả một A record cho mỗi bản api-gateway; resolve giúp nginx thấy bản mới / đổi IP mà không cần reload
-    resolver 127.0.0.11 valid=5s ipv6=off;
-    least_conn;   # luồng SSE và âm thanh kéo dài lâu, chia theo số kết nối đang mở đều hơn round-robin
-    server api-gateway:9090 resolve;
-    keepalive 32;
-}
+# DNS nhúng của Docker trả một A record cho mỗi bản api-gateway. Tra DNS theo từng request (proxy_pass có biến, xem $gateway)
+# chứ không dùng upstream{} dùng chung: với upstream{} + resolve, nếu DNS đổi giữa lúc một request đang connect tới replica vừa chết
+# thì nginx bỏ retry và trả 504; còn ở đây mỗi request giữ danh sách IP riêng nên luôn thử được replica còn lại.
+resolver 127.0.0.11 valid=1s ipv6=off;
 
 # Mỗi (IP, nhóm route) một bucket riêng; burst đặt ở từng location.
 # OPTIONS cũng tính: JwtAuthFilter cho mọi OPTIONS đi qua không cần token, còn trình duyệt cache preflight 1 giờ nên tốn rất ít.
@@ -24,9 +20,9 @@ limit_req_status 429;
 server {
     listen 80;
 
-    proxy_connect_timeout 3s;   # replica vừa chết thì IP biến mất, connect treo tới hết timeout (mặc định 60s) mới sang bản còn sống
+    set $gateway api-gateway;
+    proxy_connect_timeout 3s;   # IP replica vừa chết không trả lời, connect treo tới hết timeout (mặc định 60s) mới sang bản còn sống
     proxy_http_version 1.1;
-    proxy_set_header Connection "";   # bắt buộc để giữ keepalive tới upstream
     proxy_set_header Host $http_host;   # giữ cả cổng: Swagger UI dựng URL server từ Host
     proxy_set_header X-Forwarded-For $remote_addr;   # ghi đè chứ không nối thêm, client không tự giả IP được
 
@@ -41,7 +37,7 @@ server {
 
     location /api/auth/ {
         limit_req zone=auth burst=5 nodelay;
-        proxy_pass http://gateway;
+        proxy_pass http://$gateway:9090;
     }
 
     # ask/stream (SSE), tts, call/* (âm thanh) phải chảy thẳng về client, không được nginx gom đệm
@@ -49,11 +45,11 @@ server {
         limit_req zone=ai burst=20 nodelay;
         proxy_buffering off;
         proxy_read_timeout 300s;
-        proxy_pass http://gateway;
+        proxy_pass http://$gateway:9090;
     }
 
     location / {
         limit_req zone=file burst=40 nodelay;
-        proxy_pass http://gateway;
+        proxy_pass http://$gateway:9090;
     }
 }

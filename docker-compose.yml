@@ -321,7 +321,7 @@ services:
 
   # Cổng vào duy nhất: reverse proxy, cân bằng tải, rate limit theo IP (nginx/default.conf.template).
   nginx:
-    image: nginx:1.28-alpine   # >= 1.27.3: upstream `resolve` (nhận bản api-gateway mới qua DNS) có trong bản miễn phí
+    image: nginx:1.28-alpine
     container_name: hsu-nginx
     restart: unless-stopped
     depends_on:
