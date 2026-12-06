@@ -14,7 +14,10 @@ Graduation thesis project: a chatbot that answers students' questions from the u
 React (Vite, :5173)
       │
       ▼
-api-gateway :9090 ── JWT, CORS, rate limit, aggregated Swagger UI
+nginx :9090 ── reverse proxy, load balancer, per-IP rate limit
+      │
+      ▼
+api-gateway ×N ── JWT, RBAC, CORS, routing, aggregated Swagger UI
       │
       ├─► auth-service    :8081 (gRPC :9091) ──gRPC──► account-service :8082 (internal)
       ├─► file-service    :8080 ── SeaweedFS (files) + Postgres
@@ -31,7 +34,8 @@ api-gateway :9090 ── JWT, CORS, rate limit, aggregated Swagger UI
 | Component | Stack | Host port |
 |---|---|---|
 | `ui-graduation-thesis` | React 19, Vite 6, TypeScript, Tailwind 4 | 5173 (dev) |
-| `api-gateway` | Spring Boot (Java 21), Spring Cloud Gateway | **9090** |
+| `nginx` | nginx, config in [nginx/default.conf.template](nginx/default.conf.template) | **9090** |
+| `api-gateway` | Spring Boot (Java 21), Spring Cloud Gateway, `GATEWAY_REPLICAS` copies | not published |
 | `auth-service` | Spring Boot, Spring Security, JWT, Postgres | 8081, gRPC 9091 |
 | `account-service` | Spring Boot, Postgres (own DB; auth-service calls it over gRPC) | not published |
 | `file-service` | Spring Boot, SeaweedFS, RabbitMQ, Postgres | 8080 |
@@ -140,7 +144,7 @@ ai-service tests (no outbound network): `cd ai-service && pytest -m "not integra
 | `JWT_SECRET` | **Required.** JWT signing key (>= 32 chars) |
 | `INTERNAL_TOKEN` | **Required.** Shared secret for file-service `/internal/**`; ai-service sends it as `X-Internal-Token` |
 | `ACCOUNT_SEED_ENABLED` | Create the sample accounts at startup |
-| `GATEWAY_PORT`, `CORS_ORIGINS`, `AI_RPS`, `FILE_RPS`, `AUTH_RPS` | Gateway port, allowed frontend origins, requests-per-second limits |
+| `GATEWAY_PORT`, `GATEWAY_REPLICAS`, `CORS_ORIGINS`, `AI_RPS`, `FILE_RPS`, `AUTH_RPS` | nginx port, number of api-gateway copies behind it, allowed frontend origins, per-IP requests-per-second limits (enforced by nginx) |
 | `POSTGRES_*`, `AUTH_DB_*`, `ACCOUNT_DB_*`, `RABBITMQ_*`, `SEAWEEDFS_*`, `MONGO_*` | Infrastructure credentials |
 | `OCR_VLM_GPU_UTIL`, `OCR_VLM_MAX_SEQS`, `OCR_VLM_MAX_BATCHED_TOKENS`, `PADDLEOCR_IMAGE_TAG` | Tune PaddleOCR-VL to your GPU |
 | `ai-service/.env` | `GEMINI_*`, `GROQ_*`, `STT_MODEL`; thresholds, models and devices are described in [ai-service/API.md](ai-service/API.md) |
@@ -158,5 +162,5 @@ The ai-service documents are written in Vietnamese.
 - file-service has no user authentication of its own (JWT is checked by the gateway), so it must only be reachable through the gateway. Its port 8080 is bound to `127.0.0.1` in `docker-compose.yml`; do not publish it on other interfaces.
 - `/internal/**` on file-service (the OCR result callback from ai-service) requires the `X-Internal-Token` header to match `INTERNAL_TOKEN`; with no token configured it rejects every request. The gateway does not route `/internal/**` either.
 - CORS is handled by the gateway; ai-service must not add `CORSMiddleware`.
-- Before a real deployment, change `JWT_SECRET` and the infrastructure passwords and turn off `ACCOUNT_SEED_ENABLED`.
+- Rate limiting lives in nginx, not in the gateway: run the gateway alone (`./mvnw spring-boot:run`) and there is no rate limit. Limits are keyed on the TCP peer address, so put nothing between the client and nginx that hides the real IP (or add the `realip` module first).- Before a real deployment, change `JWT_SECRET` and the infrastructure passwords and turn off `ACCOUNT_SEED_ENABLED`.
 - After changing the OCR code you must re-run OCR **and** embedding for a document before Qdrant reflects the change.

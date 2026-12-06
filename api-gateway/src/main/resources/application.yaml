@@ -71,18 +71,6 @@ info:
     description: API Gateway proxy cho file-service và ai-service
 
 gateway:
-  # Cấu hình rate limiting (in-memory token bucket, mỗi IP)
-  rate-limit:
-    # Requests per second được phép
-    ai-service-rps: ${GATEWAY_AI_RPS:10}
-    file-service-rps: ${GATEWAY_FILE_RPS:20}
-    auth-service-rps: ${GATEWAY_AUTH_RPS:5}
-
-    # Burst tối đa
-    ai-service-burst: ${GATEWAY_AI_BURST:20}
-    file-service-burst: ${GATEWAY_FILE_BURST:40}
-    auth-service-burst: ${GATEWAY_AUTH_BURST:5}
-
   # Swagger UI gom tài liệu API của các service tại http://localhost:9090/swagger-ui.html (công khai, không cần token;
   # "Try it out" cần Authorize bằng access token). Triển khai thật nên đặt GATEWAY_DOCS_ENABLED=false.
   docs:
