@@ -1,0 +1,55 @@
+# nginx đứng trước api-gateway: reverse proxy ra ngoài, cân bằng tải giữa các bản api-gateway, giới hạn tốc độ theo IP.
+# JWT, RBAC, CORS và route tới từng service vẫn do api-gateway (Spring) làm.
+# Template: envsubst chỉ thay AI_RPS / FILE_RPS / AUTH_RPS, các $biến của nginx giữ nguyên.
+
+server_tokens off;
+client_max_body_size 0;   # mặc định nginx chỉ cho 1m; dung lượng upload do file-service quyết định (max-file-size: -1)
+
+# DNS nhúng của Docker trả một A record cho mỗi bản api-gateway. Tra DNS theo từng request (proxy_pass có biến, xem $gateway)
+# chứ không dùng upstream{} dùng chung: với upstream{} + resolve, nếu DNS đổi giữa lúc một request đang connect tới replica vừa chết
+# thì nginx bỏ retry và trả 504; còn ở đây mỗi request giữ danh sách IP riêng nên luôn thử được replica còn lại.
+resolver 127.0.0.11 valid=1s ipv6=off;
+
+# Mỗi (IP, nhóm route) một bucket riêng; burst đặt ở từng location.
+# OPTIONS cũng tính: JwtAuthFilter cho mọi OPTIONS đi qua không cần token, còn trình duyệt cache preflight 1 giờ nên tốn rất ít.
+limit_req_zone $binary_remote_addr zone=auth:10m rate=${AUTH_RPS}r/s;
+limit_req_zone $binary_remote_addr zone=ai:10m   rate=${AI_RPS}r/s;
+limit_req_zone $binary_remote_addr zone=file:10m rate=${FILE_RPS}r/s;
+limit_req_status 429;
+
+server {
+    listen 80;
+
+    set $gateway api-gateway;
+    proxy_connect_timeout 3s;   # IP replica vừa chết không trả lời, connect treo tới hết timeout (mặc định 60s) mới sang bản còn sống
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;   # giữ cả cổng: Swagger UI dựng URL server từ Host
+    proxy_set_header X-Forwarded-For $remote_addr;   # ghi đè chứ không nối thêm, client không tự giả IP được
+
+    error_page 429 @rate_limited;
+    location @rate_limited {
+        # FE chạy ở origin khác: response 429 thiếu header này thì trình duyệt chặn và FE chỉ thấy "Failed to fetch".
+        # "*" vì body là câu báo lỗi tĩnh, không có dữ liệu, FE không gửi credentials, nên không cần lọc theo CORS_ORIGINS.
+        add_header Access-Control-Allow-Origin * always;
+        default_type application/json;
+        return 429 '{"error":"Too Many Requests","message":"Vui lòng thử lại sau."}';
+    }
+
+    location /api/auth/ {
+        limit_req zone=auth burst=5 nodelay;
+        proxy_pass http://$gateway:9090;
+    }
+
+    # ask/stream (SSE), tts, call/* (âm thanh) phải chảy thẳng về client, không được nginx gom đệm
+    location /api/ai/ {
+        limit_req zone=ai burst=20 nodelay;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        proxy_pass http://$gateway:9090;
+    }
+
+    location / {
+        limit_req zone=file burst=40 nodelay;
+        proxy_pass http://$gateway:9090;
+    }
+}

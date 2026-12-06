@@ -1,5 +1,5 @@
 # Toàn bộ hệ thống: cp .env.example .env (bắt buộc đặt JWT_SECRET) rồi `docker compose up -d --build`.
-# FE chỉ gọi api-gateway (http://localhost:${GATEWAY_PORT:-9090}). ai-service đọc API_KEY / GROQ_QWEN_MODEL từ ai-service/.env.
+# FE chỉ gọi nginx -> api-gateway (http://localhost:${GATEWAY_PORT:-9090}). ai-service đọc API_KEY / GROQ_QWEN_MODEL từ ai-service/.env.
 name: chatbot-hsu
 
 services:
@@ -299,10 +299,12 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
 
+  # Không có container_name và không publish cổng để chạy được nhiều bản (GATEWAY_REPLICAS); chỉ nginx bên dưới được vào.
   api-gateway:
     build: ./api-gateway
-    container_name: api-gateway
     restart: unless-stopped
+    deploy:
+      replicas: ${GATEWAY_REPLICAS:-2}
     depends_on:
       - auth-service
       - account-service
@@ -316,11 +318,22 @@ services:
       AUTH_GRPC_HOST: auth-service
       AUTH_GRPC_PORT: 9091
       GATEWAY_CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174}
-      GATEWAY_AI_RPS: ${AI_RPS:-10}
-      GATEWAY_FILE_RPS: ${FILE_RPS:-20}
-      GATEWAY_AUTH_RPS: ${AUTH_RPS:-5}
+
+  # Cổng vào duy nhất: reverse proxy, cân bằng tải, rate limit theo IP (nginx/default.conf.template).
+  nginx:
+    image: nginx:1.28-alpine
+    container_name: hsu-nginx
+    restart: unless-stopped
+    depends_on:
+      - api-gateway
+    environment:   # envsubst vào template
+      AI_RPS: ${AI_RPS:-10}
+      FILE_RPS: ${FILE_RPS:-20}
+      AUTH_RPS: ${AUTH_RPS:-5}
     ports:
-      - "${GATEWAY_PORT:-9090}:9090"
+      - "${GATEWAY_PORT:-9090}:80"
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
 
 # Cấu hình vLLM của paddleocr-vlm-server (--backend_config). vLLM chiếm trước `gpu-memory-utilization` x tổng VRAM lúc khởi động, nên phải chia
 # với ai-service (model embedding + reranker) dùng chung GPU: PaddleOCR khuyến nghị 0.7 cho RTX 3060 12GB; model 0.9B bf16 riêng đã ~1.9GB.

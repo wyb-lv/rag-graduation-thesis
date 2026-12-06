@@ -15,10 +15,10 @@ Không có database riêng: dữ liệu vector nằm ở Qdrant, văn bản gố
 ## 2. Vị trí trong hệ thống
 
 ```
-FE (React, :5173) ──► api-gateway (:9090) ──┬─► auth-service  (:8081, gRPC :9091)
-                      JWT + CORS + rate     ├─► file-service  (:8080)  ── job OCR ─► RabbitMQ ─┐
-                                            └─► ai-service    (:8000 trong container,        │
-                                                              :8001 trên máy host) ◄─────────┘
+FE (React, :5173) ──► nginx (:9090) ──► api-gateway ──┬─► auth-service  (:8081, gRPC :9091)
+                      rate limit, LB    JWT + CORS      ├─► file-service  (:8080)  ── job OCR ─► RabbitMQ ─┐
+                                                        └─► ai-service    (:8000 trong container,        │
+                                                                          :8001 trên máy host) ◄─────────┘
                                                    │  embed job (queue ai-service.embed.jobs)
                                                    ├─► Qdrant (:6333)   collection quy_dinh_hybrid_v4
                                                    └─► Groq API (LLM)
