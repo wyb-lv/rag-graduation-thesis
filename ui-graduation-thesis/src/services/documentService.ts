@@ -62,7 +62,7 @@ export async function fetchDocumentText(id: number): Promise<string> {
   if (typeof data === 'string') return data
   if (data.text) return data.text
   if (data.ocrStatus === 'PENDING' || data.ocrStatus === 'PROCESSING') {
-    return '⏳ Tài liệu đang trong hàng đợi xử lý Tesseract OCR. Vui lòng bấm "Làm mới danh sách" sau vài giây...'
+    return '⏳ Tài liệu đang trong hàng đợi trích xuất văn bản & OCR. Vui lòng bấm "Làm mới" sau giây lát...'
   }
   if (data.ocrStatus === 'FAILED') {
     return `❌ Quét OCR thất bại: ${data.ocrError || 'Không thể đọc tệp tin'}`

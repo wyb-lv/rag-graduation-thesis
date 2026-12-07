@@ -51,6 +51,7 @@ def embed_document(
     kho: Optional[str] = None,
     hieu_luc_tu: Optional[str] = None,
     hieu_luc_den: Optional[str] = None,
+    managed: bool = False,
 ) -> dict:
     """Embed toàn bộ văn bản của một tài liệu và upsert vào Qdrant.
 
@@ -60,6 +61,7 @@ def embed_document(
         source: Tên tài liệu hiển thị cho người dùng (VD: "Quy chế đào tạo 2024").
         kho: Nhãn kho (VD: "tuyen_sinh", "dao_tao").
         hieu_luc_tu / hieu_luc_den: Ngày hiệu lực ISO-8601 (VD: "2024-01-01T00:00:00").
+        managed: True nếu tài liệu do file-service quản lý (cho phép PRUNE tự dọn).
 
     Returns:
         {"upserted": <số đoạn đã index>, "paragraphs": <tổng số đoạn>}
@@ -106,6 +108,8 @@ def embed_document(
                 payload[cfg.FIELD_HIEU_LUC_TU] = hieu_luc_tu
             if hieu_luc_den:
                 payload[cfg.FIELD_HIEU_LUC_DEN] = hieu_luc_den
+            if managed:
+                payload["managed"] = True
 
             vector = {cfg.DENSE_VECTOR_NAME: dvec.tolist(), **bm25.doc_vectors(para)}
 
@@ -133,8 +137,12 @@ def prune_vectors(keep_ids: set[int]) -> list[int]:
     in_qdrant, offset = set(), None
     while True:
         # shortcut: quét hết payload mỗi lượt (document_id chưa có payload index để facet); hàng chục nghìn điểm thì tạo index rồi dùng facet
-        points, offset = client.scroll(cfg.QDRANT_COLLECTION, limit=1000, offset=offset, with_payload=["document_id"], with_vectors=False)
-        in_qdrant |= {p.payload["document_id"] for p in points if p.payload and "document_id" in p.payload}
+        points, offset = client.scroll(cfg.QDRANT_COLLECTION, limit=1000, offset=offset, with_payload=["document_id", "managed"], with_vectors=False)
+        in_qdrant |= {
+            p.payload["document_id"]
+            for p in points
+            if p.payload and p.payload.get("managed") is True and "document_id" in p.payload
+        }
         if offset is None:
             break
     stale = sorted(in_qdrant - set(keep_ids))

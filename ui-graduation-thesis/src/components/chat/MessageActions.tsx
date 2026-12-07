@@ -142,7 +142,7 @@ export function MessageActions({ content = '' }: MessageActionsProps) {
   }
 
   return (
-    <div className="flex items-center gap-3 pt-1 text-muted">
+    <div className="flex items-center gap-3 text-muted">
       {/* Nút Phát / Dừng đọc câu trả lời (Luồng 3: POST /tts) */}
       <button
         aria-label={ttsState === 'idle' ? 'Đọc phản hồi' : 'Dừng đọc'}

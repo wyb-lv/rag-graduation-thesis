@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Conversation, Message, User, SourceCitation, ActiveView } from '@/types'
 import rawData from '@/data/conversations.json'
 import {
   askQuestionStream,
   askVoiceStream,
+  deleteConversation as deleteConversationApi,
   getConversationMessages,
   listConversations,
 } from '@/services/conversationService'
@@ -49,6 +50,7 @@ interface ChatContextType {
   // Actions
   selectConversation: (id: string) => void
   startNewChat: () => void
+  deleteConversation: (id: string) => Promise<void>
   sendMessage: (content: string) => Promise<void>
   sendVoiceMessage: (file: File, durationSec: number) => Promise<void>
 }
@@ -56,6 +58,30 @@ interface ChatContextType {
 // Bản demo cũ từng lưu token giả; dọn đi để máy đó không vào được giao diện mà không đăng nhập
 if (localStorage.getItem('accessToken')?.startsWith('demo-jwt-token')) {
   ;['accessToken', 'refreshToken', 'username', 'khoa'].forEach((k) => localStorage.removeItem(k))
+}
+
+function sourceIdentity(source: SourceCitation): string {
+  return `${source.documentId ?? source.title}::${source.text ?? ''}`
+}
+
+function collectConversationSources(messages: Message[]): SourceCitation[] {
+  const collected: SourceCitation[] = []
+  const seen = new Set<string>()
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msgSources = messages[i].sources
+    if (!msgSources || msgSources.length === 0) continue
+    const sorted = [...msgSources].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+    for (const src of sorted) {
+      const key = sourceIdentity(src)
+      if (!seen.has(key)) {
+        seen.add(key)
+        collected.push(src)
+      }
+    }
+  }
+
+  return collected
 }
 
 const ChatContext = createContext<ChatContextType | null>(null)
@@ -71,7 +97,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [sources, setSources] = useState<SourceCitation[]>(rawData.sources as SourceCitation[])
   const [isLoading, setIsLoading] = useState(false)
   // Mỗi hội thoại một session_id do server cấp ở câu hỏi đầu; gửi lại ở các câu sau để server nhớ ngữ cảnh.
   // Hội thoại nạp từ server dùng chính id của nó làm session_id.
@@ -81,6 +106,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const voiceUrlsRef = useRef<string[]>([])
 
   const [currentMessages, setCurrentMessages] = useState<Message[]>([])
+  const sources = useMemo(() => collectConversationSources(currentMessages), [currentMessages])
 
   const rawUser = rawData.user as User
   const user: User = {
@@ -123,6 +149,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setConversations([])
       setActiveId(null)
       setCurrentMessages([])
+      setSelectedSourceIndex(0)
+      setRightSidebarTab('hidden')
       return
     }
     let cancelled = false
@@ -146,22 +174,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
 
   const openSourceDetail = (index = 0, msgSources?: SourceCitation[]) => {
-    if (msgSources && msgSources.length > 0) {
-      setSources(msgSources)
-    }
-    setSelectedSourceIndex(index)
+    const target = msgSources?.[index]
+    const matchedIdx = target
+      ? sources.findIndex((s) => s.id === target.id || sourceIdentity(s) === sourceIdentity(target))
+      : -1
+    setSelectedSourceIndex(matchedIdx >= 0 ? matchedIdx : 0)
     setRightSidebarTab('detail')
   }
 
   const selectConversation = async (id: string) => {
     const seq = ++navSeq.current
+    setActiveView('chat')
     setActiveId(id)
+    setSelectedSourceIndex(0)
     const conv = conversations.find((c) => c.id === id)
     setCurrentMessages(conv?.messages || [])
-    const lastMsgWithSources = conv?.messages.slice().reverse().find((m) => m.sources && m.sources.length > 0)
-    if (lastMsgWithSources?.sources) {
-      setSources(lastMsgWithSources.sources)
-    }
     // Hội thoại từ server chưa có tin nhắn (danh sách chỉ trả tiêu đề): nạp khi mở; chat tạo ở đây luôn có sẵn tin nhắn
     if (!conv || conv.messages.length > 0) return
     try {
@@ -177,9 +204,27 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const startNewChat = () => {
     navSeq.current++
+    setActiveView('chat')
     setActiveId(null)
     setCurrentMessages([])
+    setSelectedSourceIndex(0)
     setRightSidebarTab('hidden')
+  }
+
+  const deleteConversation = async (id: string) => {
+    const sid = sessionIds.current.get(id)
+    if (sid) {
+      await deleteConversationApi(sid)
+    }
+    sessionIds.current.delete(id)
+    setConversations((prev) => prev.filter((c) => c.id !== id))
+    if (activeId === id) {
+      navSeq.current++
+      setActiveId(null)
+      setCurrentMessages([])
+      setSelectedSourceIndex(0)
+      setRightSidebarTab('hidden')
+    }
   }
 
   const updateConvMessage = (chatId: string, msgId: string, updater: (msg: Message) => Message) => {
@@ -223,7 +268,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         onSources: (incomingSources) => {
           latestSources = incomingSources
           if (seq === navSeq.current) {
-            setSources(incomingSources)
             setCurrentMessages((prev) =>
               prev.map((msg) => (msg.id === botMsgId ? { ...msg, sources: incomingSources } : msg))
             )
@@ -330,7 +374,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         onSources: (incomingSources) => {
           latestSources = incomingSources
           if (seq === navSeq.current) {
-            setSources(incomingSources)
             setCurrentMessages((prev) =>
               prev.map((msg) => (msg.id === botMsgId ? { ...msg, sources: incomingSources } : msg))
             )
@@ -393,6 +436,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         sources,
         selectConversation,
         startNewChat,
+        deleteConversation,
         sendMessage,
         sendVoiceMessage,
       }}

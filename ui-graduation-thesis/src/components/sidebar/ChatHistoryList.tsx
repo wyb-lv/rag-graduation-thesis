@@ -5,9 +5,10 @@ interface ChatHistoryListProps {
   conversations: Conversation[]
   activeId: string | null
   onSelect: (id: string) => void
+  onDelete: (id: string) => Promise<void>
 }
 
-export function ChatHistoryList({ conversations, activeId, onSelect }: ChatHistoryListProps) {
+export function ChatHistoryList({ conversations, activeId, onSelect, onDelete }: ChatHistoryListProps) {
   return (
     <div className="mb-2">
       <div className="px-2.5 py-1 text-xs text-muted font-medium">Đoạn chat</div>
@@ -18,6 +19,7 @@ export function ChatHistoryList({ conversations, activeId, onSelect }: ChatHisto
             title={conv.title}
             isActive={conv.id === activeId}
             onClick={() => onSelect(conv.id)}
+            onDelete={() => onDelete(conv.id)}
           />
         ))}
       </div>

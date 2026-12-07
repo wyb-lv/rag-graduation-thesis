@@ -101,7 +101,12 @@ export function ModalDialog({
     const dialog = dialogRef.current
     if (!dialog) return
 
-    const handleClose = () => onCloseRef.current()
+    const handleClose = () => {
+      // Bỏ qua sự kiện 'close' bất đồng bộ tồn dư từ dialog.close() trong cleanup của React StrictMode
+      if (dialog.open) return
+      dialog.returnValue = ''
+      onCloseRef.current()
+    }
     const handleCancel = (e: Event) => {
       if (pendingRef.current) e.preventDefault()
     }

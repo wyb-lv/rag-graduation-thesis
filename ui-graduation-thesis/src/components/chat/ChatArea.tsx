@@ -23,11 +23,15 @@ export function ChatArea({ messages, isLoading = false }: ChatAreaProps) {
   return (
     <div ref={scrollRef} className="flex-1 overflow-y-auto no-scrollbar px-4 sm:px-6">
       <div className="max-w-[760px] mx-auto w-full pt-3 pb-8 flex flex-col space-y-6">
-        {messages.map((msg) =>
+        {messages.map((msg, idx) =>
           msg.role === 'user' ? (
             <UserMessage key={msg.id} message={msg} />
           ) : (
-            <AssistantMessage key={msg.id} message={msg} />
+            <AssistantMessage
+              key={msg.id}
+              message={msg}
+              isStreaming={isLoading && idx === messages.length - 1}
+            />
           )
         )}
 

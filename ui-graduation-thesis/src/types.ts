@@ -17,6 +17,10 @@ export interface SourceCitation {
   previewText?: string
   text?: string
   score?: number
+  documentId?: string | number
+  dieu?: string
+  chuong?: string
+  docType?: string
 }
 
 export interface Message {

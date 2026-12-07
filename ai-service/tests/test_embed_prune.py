@@ -8,16 +8,19 @@ from app.ingest import embed_consumer, embed_service
 class FakeQdrant:
     """Hai trang scroll: tài liệu 1, 2 ở trang đầu, 2 (chunk khác) và 3 ở trang sau."""
 
-    def __init__(self, exists=True):
+    def __init__(self, exists=True, pages=None):
         self.exists = exists
-        self.pages = {None: ([1, 2], "next"), "next": ([2, 3], None)}
+        self.pages = pages or {None: ([1, 2], "next"), "next": ([2, 3], None)}
 
     def collection_exists(self, name):
         return self.exists
 
     def scroll(self, collection, limit, offset, with_payload, with_vectors):
-        ids, nxt = self.pages[offset]
-        return [SimpleNamespace(payload={"document_id": i}) for i in ids], nxt
+        items, nxt = self.pages[offset]
+        return [
+            SimpleNamespace(payload=item if isinstance(item, dict) else {"document_id": item, "managed": True})
+            for item in items
+        ], nxt
 
 
 @pytest.fixture
@@ -58,3 +61,13 @@ def test_consumer_routes_a_prune_job_with_its_keep_list(monkeypatch):
     monkeypatch.setattr(embed_service, "prune_vectors", lambda keep: seen.append(keep))
     embed_consumer._process_job({"action": "PRUNE", "documentId": None, "keepIds": [4, 5]})
     assert seen == [{4, 5}]
+
+
+def test_prune_ignores_unmanaged_preseeded_corpus_vectors(monkeypatch):
+    deleted_ids = []
+    qdrant = FakeQdrant(pages={None: ([{"document_id": 17}, {"document_id": 2, "managed": True}], None)})
+    monkeypatch.setattr(embed_service, "_get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(embed_service, "delete_document_vectors", lambda document_id: deleted_ids.append(document_id) or 1)
+
+    assert embed_service.prune_vectors({1}) == [2]
+    assert deleted_ids == [2]

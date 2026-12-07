@@ -32,3 +32,21 @@ def no_external_network(request, monkeypatch):
         return real_getaddrinfo(host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", guarded)
+
+
+@pytest.fixture(autouse=True)
+def no_real_mongodb(request, monkeypatch):
+    """Test khong danh dau `integration` khong mo AsyncMongoClient that (tranh timeout 2s va ro ri task khi TestClient bo qua lifespan)."""
+    if request.node.get_closest_marker("integration"):
+        return
+    from app import conversations
+
+    class _NoopCollection:
+        async def create_index(self, *args, **kwargs):
+            return None
+
+        async def update_one(self, *args, **kwargs):
+            return None
+
+    noop = _NoopCollection()
+    monkeypatch.setattr(conversations, "collection", lambda: noop)

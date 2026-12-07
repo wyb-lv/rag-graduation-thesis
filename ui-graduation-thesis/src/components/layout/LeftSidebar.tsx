@@ -12,6 +12,7 @@ export function LeftSidebar() {
     toggleLeftSidebar,
     startNewChat,
     selectConversation,
+    deleteConversation,
     activeView,
     setActiveView,
   } = useChat()
@@ -48,15 +49,12 @@ export function LeftSidebar() {
           {/* Hàng 2: Đoạn chat mới - pl-2 (8px) + container 8px = đúng 16px (Tâm X = 26px) */}
           <button
             className={`w-full h-9 flex items-center gap-3 pl-2 pr-3 rounded-lg transition-colors text-left ${
-              activeView === 'chat'
+              activeView === 'chat' && !activeId
                 ? 'bg-panel text-fg font-medium'
                 : 'text-fg-secondary font-normal hover:bg-hover hover:text-fg'
             }`}
             type="button"
-            onClick={() => {
-              setActiveView('chat')
-              startNewChat()
-            }}
+            onClick={startNewChat}
           >
             <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
               <PencilIcon className="w-5 h-5 text-current" />
@@ -108,8 +106,9 @@ export function LeftSidebar() {
         {/* Danh sách lịch sử chat */}
         <ChatHistoryList
           conversations={conversations}
-          activeId={activeId}
+          activeId={activeView === 'chat' ? activeId : null}
           onSelect={selectConversation}
+          onDelete={deleteConversation}
         />
       </div>
 
