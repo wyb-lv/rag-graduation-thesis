@@ -22,11 +22,16 @@ _EDGE_TTS_SEM = asyncio.Semaphore(1)
 _EDGE_TTS_COOLDOWN_SECONDS = 300.0
 _edge_tts_cooldown_until: float = 0.0
 
-# Shared HTTP client giữ kết nối Keep-Alive tới Google TTS giúp giảm ~300ms bắt tay TLS mỗi câu
-_http_client: Optional[httpx.AsyncClient] = None
+# Cooldown 60s nếu ElevenLabs TTS gặp lỗi auth/quota (401/402/429) để fallback ngay sang Google TTS
+_ELEVENLABS_TTS_COOLDOWN_S = 60.0
+_elevenlabs_tts_cooldown_until: float = 0.0
 
-# Cache LRU trên RAM cho từng phân đoạn câu đã tổng hợp: (segment, voice, rate) -> mp3_bytes
-_TTS_CACHE: "OrderedDict[Tuple[str, str, str], bytes]" = OrderedDict()
+# Shared HTTP client giữ kết nối Keep-Alive (ElevenLabs / Google TTS), gắn theo event loop đang chạy
+_http_client: Optional[httpx.AsyncClient] = None
+_http_client_loop: Optional[asyncio.AbstractEventLoop] = None
+
+# Cache LRU trên RAM cho từng phân đoạn câu đã tổng hợp: (provider, segment, voice, rate) -> mp3_bytes
+_TTS_CACHE: "OrderedDict[Tuple[str, str, str, str], bytes]" = OrderedDict()
 _TTS_CACHE_MAX = 128
 
 # ==============================================================================
@@ -37,14 +42,25 @@ ACADEMIC_TTS_RULES: List[Tuple[re.Pattern, str]] = texts.read_rules("tts_rules.j
 
 def _get_http_client() -> httpx.AsyncClient:
     """Lấy hoặc khởi tạo httpx.AsyncClient dùng chung (Keep-Alive connection pool)."""
-    global _http_client
-    if _http_client is None or _http_client.is_closed:
+    global _http_client, _http_client_loop
+    loop = asyncio.get_running_loop()
+    if _http_client is None or _http_client.is_closed or _http_client_loop is not loop:
         _http_client = httpx.AsyncClient(
-            timeout=8.0,
+            timeout=httpx.Timeout(12.0, connect=4.0),
             headers={"User-Agent": "Mozilla/5.0"},
             limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
         )
+        _http_client_loop = loop
     return _http_client
+
+
+async def close() -> None:
+    """Đóng httpx.AsyncClient dùng chung khi tắt server."""
+    global _http_client, _http_client_loop
+    client, _http_client = _http_client, None
+    _http_client_loop = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 def normalize_academic_text(text: str) -> str:
@@ -55,6 +71,7 @@ def normalize_academic_text(text: str) -> str:
     for pattern, replacement in ACADEMIC_TTS_RULES:
         cleaned = pattern.sub(replacement, cleaned)
     cleaned = re.sub(r"[#*`_~]+", "", cleaned)
+    cleaned = re.sub(r"\|+", " ", cleaned)
     cleaned = re.sub(r"\s+([.,;:!?])", r"\1", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
@@ -125,20 +142,52 @@ def _split_stream_segments(text: str, first_max_chars: int = 120, next_max_chars
     return segments
 
 
-def _cache_get(key: Tuple[str, str, str]) -> Optional[bytes]:
+def _cache_get(key: Tuple[str, str, str, str]) -> Optional[bytes]:
     if key in _TTS_CACHE:
         _TTS_CACHE.move_to_end(key)
         return _TTS_CACHE[key]
     return None
 
 
-def _cache_put(key: Tuple[str, str, str], data: bytes) -> None:
+def _cache_put(key: Tuple[str, str, str, str], data: bytes) -> None:
     if not data:
         return
     _TTS_CACHE[key] = data
     _TTS_CACHE.move_to_end(key)
     while len(_TTS_CACHE) > _TTS_CACHE_MAX:
         _TTS_CACHE.popitem(last=False)
+
+
+def _resolve_elevenlabs_voice_id(voice: str) -> str:
+    """Map tên voice mặc định/Edge (vi-VN-*) sang ELEVENLABS_VOICE_ID; giữ nguyên nếu caller truyền ID riêng."""
+    if not voice or voice == cfg.TTS_VOICE or voice.startswith("vi-VN-"):
+        return cfg.ELEVENLABS_VOICE_ID
+    return voice
+
+
+async def _stream_elevenlabs_chunks(segment: str, voice_id: str) -> AsyncIterator[bytes]:
+    """Stream từng chunk MP3 từ ElevenLabs Flash v2.5 qua shared Keep-Alive httpx client."""
+    client = _get_http_client()
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream"
+    async with client.stream(
+        "POST",
+        url,
+        params={"output_format": "mp3_44100_128"},
+        headers={
+            "xi-api-key": cfg.ELEVENLABS_API_KEY,
+            "Accept": "audio/mpeg",
+            "Content-Type": "application/json",
+        },
+        json={
+            "text": segment,
+            "model_id": cfg.ELEVENLABS_TTS_MODEL,
+            "language_code": "vi",
+        },
+    ) as resp:
+        resp.raise_for_status()
+        async for chunk in resp.aiter_bytes():
+            if chunk:
+                yield chunk
 
 
 async def _fallback_google_tts_chunks(text: str) -> AsyncIterator[bytes]:
@@ -179,10 +228,11 @@ async def _stream_single_segment(
     voice: str,
     rate: str,
 ) -> AsyncIterator[bytes]:
-    """Stream từng frame MP3 của một phân đoạn đơn lẻ (có LRU cache & Circuit Breaker)."""
-    global _edge_tts_cooldown_until
+    """Stream từng frame MP3 của một phân đoạn đơn lẻ (ElevenLabs Flash v2.5 -> Google TTS fallback)."""
+    global _edge_tts_cooldown_until, _elevenlabs_tts_cooldown_until
 
-    cache_key = (segment, voice, rate)
+    provider = cfg.TTS_PROVIDER
+    cache_key = (provider, segment, voice, rate)
     cached = _cache_get(cache_key)
     if cached is not None:
         yield cached
@@ -191,7 +241,39 @@ async def _stream_single_segment(
     collected = bytearray()
     now = time.monotonic()
 
-    # Nếu Edge-TTS không đang trong thời gian ngắt mạch (cooldown), thử gọi với timeout ngắn
+    # 1. ElevenLabs Flash v2.5 (ưu tiên cao nhất khi TTS_PROVIDER=elevenlabs và có API key)
+    if provider == "elevenlabs" and cfg.ELEVENLABS_API_KEY and now >= _elevenlabs_tts_cooldown_until:
+        audio_received = False
+        try:
+            voice_id = _resolve_elevenlabs_voice_id(voice)
+            async for chunk in _stream_elevenlabs_chunks(segment, voice_id):
+                audio_received = True
+                collected.extend(chunk)
+                yield chunk
+            if audio_received:
+                _cache_put(cache_key, bytes(collected))
+                return
+            log.warning("ElevenLabs TTS trả về rỗng, fallback về Google TTS.")
+        except httpx.HTTPStatusError as e:
+            if audio_received:
+                _cache_put(cache_key, bytes(collected))
+                return
+            if e.response.status_code in (401, 402, 429):
+                _elevenlabs_tts_cooldown_until = time.monotonic() + _ELEVENLABS_TTS_COOLDOWN_S
+            log.warning(
+                "ElevenLabs TTS lỗi HTTP %d, fallback về Google TTS.",
+                e.response.status_code,
+            )
+        except Exception as e:
+            if audio_received:
+                _cache_put(cache_key, bytes(collected))
+                return
+            log.warning(
+                "ElevenLabs TTS lỗi (%s), fallback về Google TTS.",
+                type(e).__name__,
+            )
+
+    # 2. Edge-TTS (tắt mặc định vì hay timeout 75%)
     if cfg.EDGE_TTS_ENABLED and now >= _edge_tts_cooldown_until:
         async with _EDGE_TTS_SEM:
             if time.monotonic() >= _edge_tts_cooldown_until:
@@ -311,39 +393,116 @@ async def stream_speech_chunks(
 
 
 _SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?;:])\s+|\n+")
+
+
 async def stream_speech_from_text_iter(
     text_iter: Iterator[str],
     voice: str = cfg.TTS_VOICE,
     rate: str = cfg.TTS_RATE,
-    min_chunk_chars: int = 45,
+    min_chunk_chars: int = 25,
 ) -> AsyncIterator[bytes]:
     """
-    Nhận luồng token (delta) từ LLM và tổng hợp cuốn chiếu sang luồng âm thanh MP3:
-      - Không đợi LLM sinh xong cả bài: cứ gom đủ 1 câu hoàn chỉnh (>= min_chunk_chars)
-        là chuẩn hóa học vụ và phát MP3 ngay lập tức.
+    Tổng hợp âm thanh MP3 song song thực sự với luồng token LLM qua asyncio.Queue:
+      - Producer liên tục đọc delta từ LLM và đẩy các câu/cụm hoàn chỉnh vào queue (kể cả trong lúc TTS đang phát).
+      - Cụm đầu tiên có thể cắt sớm ở dấu phẩy nếu >= 75 ký tự để giảm tối đa TTFA.
+      - Consumer vừa stream trực tiếp phân đoạn 0 vừa prefetch cuốn chiếu phân đoạn kế tiếp.
     """
-    buffer = ""
-    async for delta in iterate_in_threadpool(text_iter):
-        if not delta:
-            continue
-        buffer += delta
-        # Kiểm tra xem trong buffer đã có điểm ngắt câu hoàn chỉnh chưa
-        parts = _SENTENCE_BOUNDARY_RE.split(buffer)
-        if len(parts) > 1:
-            # Tất cả các phần trước phần tử cuối cùng đều đã kết thúc bằng dấu câu
-            complete_text = " ".join(p.strip() for p in parts[:-1] if p.strip())
-            if len(complete_text) >= min_chunk_chars:
-                buffer = parts[-1]
-                cleaned = normalize_academic_text(complete_text)
-                if is_speakable_text(cleaned):
-                    for seg in _split_stream_segments(cleaned):
-                        async for audio_chunk in _stream_single_segment(seg, voice=voice, rate=rate):
-                            if audio_chunk:
-                                yield audio_chunk
-    # Đọc nốt phần văn bản còn sót lại trong buffer khi LLM kết thúc
-    remainder = normalize_academic_text(buffer.strip())
-    if is_speakable_text(remainder):
-        for seg in _split_stream_segments(remainder):
+    seg_queue: asyncio.Queue[Optional[str]] = asyncio.Queue(maxsize=8)
+    producer_error: Optional[BaseException] = None
+
+    async def _produce_segments() -> None:
+        nonlocal producer_error
+        buffer = ""
+        sent_first_boundary = False
+        try:
+            async for delta in iterate_in_threadpool(text_iter):
+                if not delta:
+                    continue
+                buffer += delta
+                while True:
+                    parts = _SENTENCE_BOUNDARY_RE.split(buffer)
+                    if len(parts) > 1:
+                        complete_text = " ".join(p.strip() for p in parts[:-1] if p.strip())
+                        if len(complete_text) >= min_chunk_chars:
+                            buffer = parts[-1]
+                            cleaned = normalize_academic_text(complete_text)
+                            if is_speakable_text(cleaned):
+                                for seg in _split_stream_segments(cleaned):
+                                    await seg_queue.put(seg)
+                                sent_first_boundary = True
+                            continue
+                    elif not sent_first_boundary and len(buffer) >= 75:
+                        comma_idx = buffer.rfind(",", 30, 120)
+                        if comma_idx > 30:
+                            head = buffer[: comma_idx + 1].strip()
+                            buffer = buffer[comma_idx + 1 :].lstrip()
+                            cleaned = normalize_academic_text(head)
+                            if is_speakable_text(cleaned):
+                                for seg in _split_stream_segments(cleaned):
+                                    await seg_queue.put(seg)
+                                sent_first_boundary = True
+                            continue
+                    break
+
+            remainder = normalize_academic_text(buffer.strip())
+            if is_speakable_text(remainder):
+                for seg in _split_stream_segments(remainder):
+                    await seg_queue.put(seg)
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:
+            producer_error = exc
+        finally:
+            try:
+                seg_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+
+    producer_task = asyncio.create_task(_produce_segments())
+    next_task: Optional[asyncio.Task[bytes]] = None
+    producer_done = False
+
+    def _try_enqueue_prefetch() -> None:
+        nonlocal next_task, producer_done
+        if next_task is not None or producer_done or seg_queue.empty():
+            return
+        candidate = seg_queue.get_nowait()
+        if candidate is None:
+            producer_done = True
+            return
+        next_task = asyncio.create_task(_prefetch_segment_bytes(candidate, voice=voice, rate=rate))
+
+    try:
+        while True:
+            if next_task is not None:
+                task = next_task
+                next_task = None
+                _try_enqueue_prefetch()
+                seg_bytes = await task
+                if seg_bytes:
+                    yield seg_bytes
+                continue
+
+            if producer_done:
+                break
+
+            seg = await seg_queue.get()
+            if seg is None:
+                producer_done = True
+                break
+
             async for audio_chunk in _stream_single_segment(seg, voice=voice, rate=rate):
+                _try_enqueue_prefetch()
                 if audio_chunk:
                     yield audio_chunk
+
+        await producer_task
+        if producer_error is not None:
+            raise producer_error
+    finally:
+        for t in (next_task, producer_task):
+            if t is not None and not t.done():
+                t.cancel()
+        pending = [t for t in (next_task, producer_task) if t is not None]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)

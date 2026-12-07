@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from . import texts
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+load_dotenv(os.path.join(BASE_DIR, ".env"), override=False)
 
 
 def _env(name, default, cast=str):
@@ -214,13 +214,25 @@ GROQ_BACKOFF_MAX = 60.0
 GROQ_CACHE_DIR = os.environ.get("GROQ_CACHE_DIR", os.path.join(BASE_DIR, ".groq_cache"))
 
 # ---- Voice (speech/stt.py & speech/tts.py) ----
+STT_PROVIDER = _env("STT_PROVIDER", "elevenlabs").lower()  # elevenlabs | groq
 STT_MODEL = _env("STT_MODEL", _env("GROQ_STT_MODEL", "whisper-large-v3"))
 STT_LANGUAGE = _env("STT_LANGUAGE", "vi")
 STT_VAD_ENERGY_THRESHOLD_DB = _env("STT_VAD_ENERGY_THRESHOLD_DB", -38.0, float)
+
+TTS_PROVIDER = _env("TTS_PROVIDER", "elevenlabs").lower()  # elevenlabs | google | edge
 TTS_VOICE = _env("TTS_VOICE", "vi-VN-HoaiMyNeural")
 TTS_RATE = _env("TTS_RATE", "+0%")
-
 EDGE_TTS_ENABLED = _env("EDGE_TTS_ENABLED", False, lambda raw: raw.lower() in ("1", "true", "yes", "on"))
+
+ELEVENLABS_API_KEY = _env("ELEVENLABS_API_KEY", "")
+ELEVENLABS_STT_MODEL = _env("ELEVENLABS_STT_MODEL", "scribe_v2")
+ELEVENLABS_TTS_MODEL = _env("ELEVENLABS_TTS_MODEL", "eleven_flash_v2_5")
+ELEVENLABS_VOICE_ID = _env("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB")
+
+# Voice call RAG fast-path (chi ap dung cho /call/turn, khong anh huong /ask va /ask/stream)
+VOICE_TOP_K = _env("VOICE_TOP_K", 4, int)
+VOICE_DENSE_MIN_SCORE = _env("VOICE_DENSE_MIN_SCORE", 0.55, float)
+VOICE_MAX_TOKENS = _env("VOICE_MAX_TOKENS", 320, int)
 
 # Giới hạn dung lượng file âm thanh tối đa (5MB ~ 2.5 phút WAV 16kHz) để chống tràn RAM/OOM
 MAX_AUDIO_BYTES = _env("MAX_AUDIO_BYTES", 5 * 1024 * 1024, int)
@@ -233,7 +245,7 @@ QUERY_REWRITE_TIMEOUT_S = _env("QUERY_REWRITE_TIMEOUT_S", 6.0, float)  # cau hoi
 
 # ---- OCR (app/ocr): consumer file-service.ocr.jobs. PDF co chu hien thi va DOCX doc thang (khong the sai chinh ta); chi trang scan / anh moi qua PaddleOCR-VL-1.6 ----
 # Pipeline `paddleocr[doc-parser]` (PP-DocLayoutV3 + VLM 0.9B) chay o container chinh thuc `paddleocr-vl-api` (docker-compose.yml)
-OCR_VL_URL = os.environ.get("OCR_VL_URL", "http://localhost:8080").rstrip("/")
+OCR_VL_URL = os.environ.get("OCR_VL_URL", "http://localhost:8089").rstrip("/")
 # Token chung voi file-service cho /internal/** (header X-Internal-Token): ai-service bao ket qua OCR bang no. Khong bao gio log.
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")
 OCR_VL_TIMEOUT_S = _env("OCR_VL_TIMEOUT_S", 1800.0, float)  # toi da cho MOT lo trang; service doc cham theo so trang va GPU

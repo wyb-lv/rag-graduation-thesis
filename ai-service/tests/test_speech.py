@@ -230,3 +230,70 @@ def test_normalize_academic_text_grades_english_certs_and_safe_boundaries():
         "EII, EIC",
     ):
         assert expected in normalized
+
+
+def test_normalize_academic_text_removes_markdown_table_pipes():
+    raw = "| Học kỳ 1 | 15 TC |\n| --- | --- |"
+    normalized = tts.normalize_academic_text(raw)
+    assert "|" not in normalized
+    assert "Học kỳ 1 15 tín chỉ" == normalized
+
+
+def test_normalize_academic_text_expands_dates_and_exam_scores_without_breaking_thresholds():
+    raw = "Theo 02/2022/TT-BGDĐT, hạn nộp từ 05/08/2026 đến 15/09/2026; cần IELTS 5.5 hoặc GPA 2.0 với TBTL >= 2.5."
+    normalized = tts.normalize_academic_text(raw)
+    assert "02 năm 2022 Thông tư Bộ Giáo dục và Đào tạo" in normalized
+    assert "5 tháng 8 năm 2026" in normalized
+    assert "15 tháng 9 năm 2026" in normalized
+    assert "IELTS 5 chấm 5" in normalized
+    assert "GPA 2 chấm 0" in normalized
+    assert "lớn hơn hoặc bằng 2.5" in normalized
+
+
+def test_transcribe_speech_uses_elevenlabs_and_falls_back_to_groq(monkeypatch):
+    monkeypatch.setattr(cfg, "STT_PROVIDER", "elevenlabs")
+    monkeypatch.setattr(cfg, "ELEVENLABS_API_KEY", "dummy-key")
+    monkeypatch.setattr(stt, "_elevenlabs_stt_cooldown_until", 0.0)
+    monkeypatch.setattr(stt, "_transcribe_elevenlabs", lambda b, fn: "Điều kiện nhận học bỗng")
+    monkeypatch.setattr(stt, "_transcribe_groq", lambda b, fn: (_ for _ in ()).throw(AssertionError("khong duoc goi Groq")))
+
+    res = stt.transcribe_speech(make_wav_bytes(amplitude=14000), filename="q.wav")
+    assert res == {"is_speech": True, "text": "Điều kiện nhận học bổng"}
+
+    def failing_el(b, fn):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(stt, "_transcribe_elevenlabs", failing_el)
+    monkeypatch.setattr(stt, "_transcribe_groq", lambda b, fn: "Điều kiện tính chỉ tại hắt ét u")
+    res_fb = stt.transcribe_speech(make_wav_bytes(amplitude=14000), filename="q.wav")
+    assert res_fb == {"is_speech": True, "text": "Điều kiện tín chỉ tại HSU"}
+
+
+def test_stream_speech_from_text_iter_parallel_and_guard_propagation(monkeypatch):
+    import asyncio
+    from app.router import guard
+
+    synthesized: list[str] = []
+
+    async def fake_single(segment: str, voice: str = "", rate: str = ""):
+        synthesized.append(segment)
+        yield b"ID3-" + segment.encode("utf-8")
+
+    monkeypatch.setattr(tts, "_stream_single_segment", fake_single)
+
+    async def collect(text_iter):
+        chunks = []
+        async for ch in tts.stream_speech_from_text_iter(text_iter):
+            chunks.append(ch)
+        return chunks
+
+    out = asyncio.run(collect(iter(["Xin chào sinh viên, ", "đây là câu đầu tiên. ", "Câu tiếp theo!"])))
+    assert len(synthesized) >= 2
+    assert b"".join(out).startswith(b"ID3-")
+
+    def blocked_iter():
+        yield "Câu đầu hoàn chỉnh rồi nhé. "
+        raise guard.OutputBlocked()
+
+    with pytest.raises(guard.OutputBlocked):
+        asyncio.run(collect(blocked_iter()))
