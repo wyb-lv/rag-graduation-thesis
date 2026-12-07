@@ -75,8 +75,9 @@ def build_filter(kho=None, reference_date=None, khoa=None, loai_van_ban=None):
             _open_bound(cfg.FIELD_KHOA_TU, models.Range(lte=khoa)),
             _open_bound(cfg.FIELD_KHOA_DEN, models.Range(gte=khoa)),
         ]
-    if loai_van_ban:
-        must.append(models.FieldCondition(key=cfg.FIELD_LOAI_VAN_BAN, match=models.MatchAny(any=list(loai_van_ban))))
+    clean_types = [x for x in (loai_van_ban or []) if x]
+    if clean_types:
+        must.append(models.FieldCondition(key=cfg.FIELD_LOAI_VAN_BAN, match=models.MatchAny(any=clean_types)))
     return models.Filter(must=must)
 
 
@@ -145,17 +146,7 @@ def retrieve(question, kho=None, reference_date=None, top_k=None, khoa=None, loa
             limit=top_k,
             with_payload=True,
         )
-    return [
-        {
-            "id": p.id,
-            "source": p.payload.get("source"),
-            "text": p.payload["text"],
-            "payload": p.payload,
-            "retrieval_score": float(p.score),  # diem RRF (khong phai cosine); chi con mot nhanh thi la diem cua nhanh do
-            "rerank_score": None,
-        }
-        for p in res.points
-    ]
+    return _qdrant_hits(res.points)
 
 
 def rerank(question, hits, top_k=None, alt_question=None):

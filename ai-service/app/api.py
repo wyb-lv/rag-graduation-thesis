@@ -230,6 +230,25 @@ def _end(t):
         t.session.release()
 
 
+async def _aclose_iter(it) -> None:
+    if it is not None and hasattr(it, "aclose"):
+        try:
+            await it.aclose()
+        except Exception:
+            pass
+
+
+async def _end_stream(t, aiter=None, sync_iter=None) -> None:
+    """Chay tren event loop chinh (async BackgroundTask): dong stream dang do va nha session lock dung thread."""
+    await _aclose_iter(aiter)
+    if sync_iter is not None and hasattr(sync_iter, "close"):
+        try:
+            sync_iter.close()
+        except Exception:
+            pass
+    _end(t)
+
+
 def _log_router(t, routed, action):
     d = routed.decision
     log.info(
@@ -362,7 +381,7 @@ async def ask_stream(payload: AskRequest, request: Request):
         events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        background=BackgroundTask(_end, t),  # events() chua kip chay (client ngat som) thi van nha lock
+        background=BackgroundTask(_end_stream, t, None, chunks),  # async: chay tren event loop, dong generator & nha lock an toan
     )
 
 
@@ -434,8 +453,9 @@ async def get_conversation(session_id: str, request: Request):
 async def delete_conversation(session_id: str, request: Request):
     user_id, sid = _conversation_owner(request), _conversation_id(session_id)
     with _archive_errors():
-        (await (await session.store()).open(session.key_for(sid, user_id), reset=True)).release()  # khong de cuoc hoi thoai da xoa van nam trong prompt cua luot sau
-        if not await conversations.delete(sid, user_id):
+        store = await session.store()
+        deleted = await store.delete_with_lock(session.key_for(sid, user_id), lambda: conversations.delete(sid, user_id))
+        if not deleted:
             raise HTTPException(status_code=404, detail="Khong co cuoc hoi thoai nay")
     return {"session_id": sid, "message": "Da xoa cuoc hoi thoai."}
 
@@ -556,13 +576,14 @@ def _voice_payload(
 ) -> AskRequest:
     """Tao AskRequest tu Form params cua cac endpoint voice va chuyen ValidationError thanh HTTP 422."""
     try:
+        clean_types = [x.strip() for x in loai_van_ban if x and x.strip()] if loai_van_ban is not None else None
         return AskRequest(
             question=question,
             top_k=top_k,
             kho=kho,
             reference_date=reference_date,
             khoa=khoa,
-            loai_van_ban=loai_van_ban,
+            loai_van_ban=clean_types or None,
             session_id=session_id,
         )
     except ValidationError as e:
@@ -662,7 +683,7 @@ async def ask_voice_stream(
         events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        background=BackgroundTask(_end, t),
+        background=BackgroundTask(_end_stream, t, None, chunks),
     )
 
 
@@ -685,25 +706,42 @@ async def text_to_speech(payload: TTSRequest):
             already_normalized=True,
         ).__aiter__()
         first_chunk = b""
-        async for chunk in chunk_iter:
-            if chunk:
-                first_chunk = chunk
-                break
+        try:
+            async for chunk in chunk_iter:
+                if chunk:
+                    first_chunk = chunk
+                    break
+        except BaseException:
+            await chunk_iter.aclose()
+            raise
 
         # Nếu vì lý do mạng mà không có byte âm thanh nào, trả về 204 thay vì 500 để không chặn UI
         if not first_chunk:
+            await chunk_iter.aclose()
             return Response(content=b"", status_code=204)
 
+        chunk_closed = False
+
+        async def close_chunks() -> None:
+            nonlocal chunk_closed
+            if not chunk_closed:
+                chunk_closed = True
+                await _aclose_iter(chunk_iter)
+
         async def audio_stream():
-            yield first_chunk
-            async for chunk in chunk_iter:
-                if chunk:
-                    yield chunk
+            try:
+                yield first_chunk
+                async for chunk in chunk_iter:
+                    if chunk:
+                        yield chunk
+            finally:
+                await close_chunks()
 
         return StreamingResponse(
             audio_stream(),
             media_type="audio/mpeg",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            background=BackgroundTask(close_chunks),
         )
     except HTTPException:
         raise
@@ -838,6 +876,14 @@ async def call_turn(
         _end(t)
         raise
 
+    audio_iter_closed = False
+
+    async def close_audio_iter() -> None:
+        nonlocal audio_iter_closed
+        if not audio_iter_closed:
+            audio_iter_closed = True
+            await _aclose_iter(audio_iter)
+
     async def audio_stream():
         stream_start = time.perf_counter()
         first_audio_at: Optional[float] = None
@@ -866,6 +912,7 @@ async def call_turn(
         except Exception:
             log.exception("Lỗi khi stream âm thanh trả lời trong /call/turn")
         finally:
+            await close_audio_iter()
             end_at = time.perf_counter()
             llm_ttft_ms = int((llm_first_token_at - stream_start) * 1000) if llm_first_token_at is not None else 0
             tts_ttfa_ms = int((first_audio_at - stream_start) * 1000) if first_audio_at is not None else 0
@@ -884,6 +931,10 @@ async def call_turn(
             )
             _end(t)
 
+    async def end_call_turn() -> None:
+        await close_audio_iter()
+        _end(t)
+
     return StreamingResponse(
         audio_stream(),
         media_type="audio/mpeg",
@@ -894,5 +945,5 @@ async def call_turn(
             "X-Session-Id": t.sid,
             "Access-Control-Expose-Headers": "X-Call-Action, X-Session-Id",
         },
-        background=BackgroundTask(_end, t),
+        background=BackgroundTask(end_call_turn),
     )

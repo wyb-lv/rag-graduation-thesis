@@ -363,3 +363,65 @@ def test_default_window_keeps_the_later_numbered_items_of_a_long_answer():
 
     (_, _), (_, kept) = run(go())
     assert "MUC_HAI_NOI_DUNG" in kept  # truoc day cat o 600 ky tu nen model tra loi khong thay muc 2
+
+
+def test_concurrent_evict_handles_entry_popped_across_await(monkeypatch):
+    async def go():
+        store = SessionStore()
+        await turn(store, "stale", "q", "a")
+        entry = store._entries["stale"]
+        entry.used -= cfg.SESSION_TTL_S + 1
+
+        orig_areset = type(entry.memory).areset
+
+        async def slow_areset(self):
+            await asyncio.sleep(0.01)
+            await orig_areset(self)
+
+        monkeypatch.setattr(type(entry.memory), "areset", slow_areset)
+        s1, s2 = await asyncio.gather(store.open("s1"), store.open("s2"))
+        s1.release()
+        s2.release()
+        return "stale" in store._entries
+
+    assert run(go()) is False
+
+
+def test_concurrent_evict_does_not_wipe_reopened_entry_and_delete_404_never_allocates(monkeypatch):
+    async def go():
+        store = SessionStore()
+        await turn(store, "reopen", "old_q", "old_a")
+        old_entry = store._entries["reopen"]
+        old_entry.used -= cfg.SESSION_TTL_S + 1
+
+        orig_areset = type(old_entry.memory).areset
+        started = asyncio.Event()
+
+        async def slow_areset(self):
+            started.set()
+            await asyncio.sleep(0.03)
+            await orig_areset(self)
+
+        monkeypatch.setattr(type(old_entry.memory), "areset", slow_areset)
+
+        t1 = asyncio.create_task(store.open("other1"))
+        await started.wait()
+        t2 = asyncio.create_task(store.open("other2"))
+        s_reopen = await store.open("reopen")
+        await s_reopen.add_turn("new_q", "new_a", "rag", {})
+        s_reopen.release()
+        s1, s2 = await asyncio.gather(t1, t2)
+        s1.release()
+        s2.release()
+
+        # delete_with_lock trên key không tồn tại không tạo entry mới
+        deleted = await store.delete_with_lock("missing-key", lambda: asyncio.sleep(0, result=False))
+        check = await store.open("reopen")
+        hist = check.history
+        check.release()
+        return hist, deleted, "missing-key" in store._entries
+
+    hist, deleted, has_missing = run(go())
+    assert hist == [("user", "new_q"), ("assistant", "new_a")]
+    assert deleted is False
+    assert has_missing is False

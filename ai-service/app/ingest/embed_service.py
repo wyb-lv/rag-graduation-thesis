@@ -146,16 +146,23 @@ def prune_vectors(keep_ids: set[int]) -> list[int]:
         if offset is None:
             break
     stale = sorted(in_qdrant - set(keep_ids))
+    pruned = []
     for document_id in stale:
-        delete_document_vectors(document_id)
-    if stale:
-        log.info("Prune: đã xóa vector mồ côi của các tài liệu %s", stale)
-    return stale
+        try:
+            delete_document_vectors(document_id)
+            pruned.append(document_id)
+        except Exception as e:
+            log.warning("Prune: lỗi khi xóa vector tài liệu %d: %s", document_id, e)
+    if pruned:
+        log.info("Prune: đã xóa vector mồ côi của các tài liệu %s", pruned)
+    return pruned
 
 
 def delete_document_vectors(document_id: int) -> int:
-    """Xóa toàn bộ vector của tài liệu khỏi Qdrant. Trả về số điểm đã xóa (ước tính)."""
+    """Xóa toàn bộ vector của tài liệu khỏi Qdrant. Trả về 1 nếu thành công (hoặc 0 nếu collection chưa có), ném lỗi nếu Qdrant thất bại."""
     client = _get_qdrant()
+    if hasattr(client, "collection_exists") and not client.collection_exists(cfg.QDRANT_COLLECTION):
+        return 0
     try:
         result = client.delete(
             collection_name=cfg.QDRANT_COLLECTION,
@@ -169,4 +176,4 @@ def delete_document_vectors(document_id: int) -> int:
         return 1
     except Exception as e:
         log.error("Lỗi khi xóa vector tài liệu %d: %s", document_id, e)
-        return 0
+        raise

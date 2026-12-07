@@ -202,14 +202,13 @@ async def _fallback_google_tts_chunks(text: str) -> AsyncIterator[bytes]:
 
     async def fetch_seg(seg: str) -> bytes:
         async with sem:
-            try:
-                resp = await client.get(
-                    "https://translate.googleapis.com/translate_tts",
-                    params={"ie": "UTF-8", "tl": "vi", "client": "tw-ob", "q": seg},
-                )
-                return resp.content if resp.status_code == 200 else b""
-            except Exception:
-                return b""
+            resp = await client.get(
+                "https://translate.googleapis.com/translate_tts",
+                params={"ie": "UTF-8", "tl": "vi", "client": "tw-ob", "q": seg},
+            )
+            if resp.status_code != 200 or not resp.content:
+                raise RuntimeError(f"Google TTS HTTP {resp.status_code}")
+            return resp.content
 
     tasks = [asyncio.create_task(fetch_seg(s)) for s in segments]
     try:
@@ -221,6 +220,7 @@ async def _fallback_google_tts_chunks(text: str) -> AsyncIterator[bytes]:
         for task in tasks:
             if not task.done():
                 task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _stream_single_segment(
@@ -256,7 +256,7 @@ async def _stream_single_segment(
             log.warning("ElevenLabs TTS trả về rỗng, fallback về Google TTS.")
         except httpx.HTTPStatusError as e:
             if audio_received:
-                _cache_put(cache_key, bytes(collected))
+                log.warning("ElevenLabs TTS ngắt giữa chừng (HTTP %d), không lưu cache.", e.response.status_code)
                 return
             if e.response.status_code in (401, 402, 429):
                 _elevenlabs_tts_cooldown_until = time.monotonic() + _ELEVENLABS_TTS_COOLDOWN_S
@@ -266,15 +266,20 @@ async def _stream_single_segment(
             )
         except Exception as e:
             if audio_received:
-                _cache_put(cache_key, bytes(collected))
+                log.warning("ElevenLabs TTS ngắt giữa chừng (%s), không lưu cache.", type(e).__name__)
                 return
             log.warning(
                 "ElevenLabs TTS lỗi (%s), fallback về Google TTS.",
                 type(e).__name__,
             )
 
-    # 2. Edge-TTS (tắt mặc định vì hay timeout 75%)
-    if cfg.EDGE_TTS_ENABLED and now >= _edge_tts_cooldown_until:
+    # 2. Edge-TTS (chỉ chạy khi TTS_PROVIDER=edge, hoặc provider khác google mà EDGE_TTS_ENABLED=true)
+    if (provider == "edge" or (provider != "google" and cfg.EDGE_TTS_ENABLED)) and now >= _edge_tts_cooldown_until:
+        edge_key = ("edge", segment, voice, rate)
+        cached_edge = _cache_get(edge_key) if provider != "edge" else None
+        if cached_edge is not None:
+            yield cached_edge
+            return
         async with _EDGE_TTS_SEM:
             if time.monotonic() >= _edge_tts_cooldown_until:
                 audio_received = False
@@ -300,11 +305,11 @@ async def _stream_single_segment(
                             collected.extend(data)
                             yield data
                     if audio_received:
-                        _cache_put(cache_key, bytes(collected))
+                        _cache_put(edge_key, bytes(collected))
                         return
                 except StopAsyncIteration:
                     if audio_received:
-                        _cache_put(cache_key, bytes(collected))
+                        log.warning("Edge-TTS kết thúc sớm giữa chừng, không lưu cache.")
                         return
                     _edge_tts_cooldown_until = time.monotonic() + _EDGE_TTS_COOLDOWN_SECONDS
                     log.warning(
@@ -313,7 +318,7 @@ async def _stream_single_segment(
                     )
                 except Exception as e:
                     if audio_received:
-                        _cache_put(cache_key, bytes(collected))
+                        log.warning("Edge-TTS ngắt giữa chừng (%s), không lưu cache.", type(e).__name__)
                         return
                     _edge_tts_cooldown_until = time.monotonic() + _EDGE_TTS_COOLDOWN_SECONDS
                     log.warning(
@@ -322,11 +327,20 @@ async def _stream_single_segment(
                         int(_EDGE_TTS_COOLDOWN_SECONDS),
                     )
 
-    async for chunk in _fallback_google_tts_chunks(segment):
-        collected.extend(chunk)
-        yield chunk
+    google_key = ("google", segment, voice, rate)
+    cached_google = _cache_get(google_key)
+    if cached_google is not None:
+        yield cached_google
+        return
+    try:
+        async for chunk in _fallback_google_tts_chunks(segment):
+            collected.extend(chunk)
+            yield chunk
+    except Exception as e:
+        log.warning("Google TTS ngắt giữa chừng (%s), không lưu cache.", type(e).__name__)
+        return
     if collected:
-        _cache_put(cache_key, bytes(collected))
+        _cache_put(google_key, bytes(collected))
 
 
 async def _prefetch_segment_bytes(segment: str, voice: str, rate: str) -> bytes:
@@ -388,8 +402,10 @@ async def stream_speech_chunks(
                 if seg_bytes:
                     yield seg_bytes
     finally:
-        if next_task is not None and not next_task.done():
-            next_task.cancel()
+        if next_task is not None:
+            if not next_task.done():
+                next_task.cancel()
+            await asyncio.gather(next_task, return_exceptions=True)
 
 
 _SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?;:])\s+|\n+")
@@ -414,6 +430,7 @@ async def stream_speech_from_text_iter(
         nonlocal producer_error
         buffer = ""
         sent_first_boundary = False
+        cancelled = False
         try:
             async for delta in iterate_in_threadpool(text_iter):
                 if not delta:
@@ -449,14 +466,15 @@ async def stream_speech_from_text_iter(
                 for seg in _split_stream_segments(remainder):
                     await seg_queue.put(seg)
         except asyncio.CancelledError:
+            cancelled = True
             raise
         except BaseException as exc:
             producer_error = exc
+            while not seg_queue.empty():
+                seg_queue.get_nowait()
         finally:
-            try:
-                seg_queue.put_nowait(None)
-            except asyncio.QueueFull:
-                pass
+            if not cancelled:
+                await seg_queue.put(None)
 
     producer_task = asyncio.create_task(_produce_segments())
     next_task: Optional[asyncio.Task[bytes]] = None
@@ -464,7 +482,7 @@ async def stream_speech_from_text_iter(
 
     def _try_enqueue_prefetch() -> None:
         nonlocal next_task, producer_done
-        if next_task is not None or producer_done or seg_queue.empty():
+        if next_task is not None or producer_done or producer_error is not None or seg_queue.empty():
             return
         candidate = seg_queue.get_nowait()
         if candidate is None:
@@ -474,11 +492,15 @@ async def stream_speech_from_text_iter(
 
     try:
         while True:
+            if producer_error is not None:
+                break
             if next_task is not None:
                 task = next_task
                 next_task = None
                 _try_enqueue_prefetch()
                 seg_bytes = await task
+                if producer_error is not None:
+                    break
                 if seg_bytes:
                     yield seg_bytes
                 continue
@@ -492,6 +514,8 @@ async def stream_speech_from_text_iter(
                 break
 
             async for audio_chunk in _stream_single_segment(seg, voice=voice, rate=rate):
+                if producer_error is not None:
+                    break
                 _try_enqueue_prefetch()
                 if audio_chunk:
                     yield audio_chunk

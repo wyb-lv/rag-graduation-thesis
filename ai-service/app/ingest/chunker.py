@@ -20,7 +20,7 @@ _DIEU = re.compile(r"^[\s|!*#~_:.,;'\"‘’“”`]*(?:Đ|D|P|B|E)\S{0,3}u\s*(\
 _CHUONG = re.compile(r"^[\s#*]*Ch\S{1,4}ng\s+([IVXLC1lJ]{1,6})\b[.\s]*(.*)$", re.I)  # "## " / "**" là đánh dấu markdown của OCR
 _PAGE_REF = re.compile(r"\s\d{1,3}\s*$")  # dòng mục lục thiếu dấu chấm dẫn: "Chương III QUYỀN HẠN ... 12"
 _REPEAT = re.compile(r"(\b\w+(?:\s+\w+){0,2}?)(?:\s+\1\b){7,}", re.I)  # OCR (VLM) lặp vô hạn một từ/cụm: "PHẠI PHẠI PHẠI ..."
-_PHULUC = re.compile(r"^\s*PH[UỤ]\s*L[UỤ]C\b(.*)$", re.I)
+_PHULUC = re.compile(r"^[\s|#*]*PH[UỤ]\s*L[UỤỰ]C\b(.*)$", re.I)
 _NOI_NHAN = re.compile(r"^\s*N[oơ]i\s+nh[aậ]n\b", re.I)
 _KHOAN = re.compile(r"^\s*\d{1,2}\s*[.)]\s+\S")
 _DIEM = re.compile(r"^\s*(?:[a-zđ]\)|[-•+–]\s)\s*\S")
@@ -98,8 +98,9 @@ def clean_lines(text: str) -> list[str]:
             continue
         letters = sum(c.isalpha() for c in s)
         digits = sum(c.isdigit() for c in s)
-        # Dòng toàn ký hiệu: hình vẽ, con dấu, chữ ký. Dòng bảng nhiều số vẫn giữ.
-        if len(s) >= 4 and letters / len(s) < 0.5 and digits / len(s) < 0.3:
+        # Dòng toàn ký hiệu: hình vẽ, con dấu, chữ ký. Dòng bảng Markdown hợp lệ (vd bảng quy đổi điểm) và dòng nhiều số vẫn giữ.
+        is_table_row = s.startswith("|") and s.endswith("|") and s.count("|") >= 3 and any(c.isalnum() for c in s)
+        if not is_table_row and len(s) >= 4 and letters / len(s) < 0.5 and digits / len(s) < 0.3:
             continue
         if len(s) <= 2:
             continue
@@ -209,6 +210,7 @@ def chunk_document(text: str, source: str) -> list[Chunk]:
             chuong = _chuong_label(_chuong(s))
     starts = [i for i, _, _ in sections] + [len(lines)]
     for k, (i, n, title) in enumerate(sections):
+        section_chuong = chuong
         body_lines = []
         skipping = False
         skip_appendix = False  # đang ở trong phụ lục bị bỏ, kéo dài đến tiêu đề phụ lục kế tiếp (hoặc hết văn bản)
@@ -227,14 +229,14 @@ def chunk_document(text: str, source: str) -> list[Chunk]:
             if not skipping and not skip_appendix:
                 body_lines.append(s)
         dieu = f"Điều {n}" + (f". {title}" if title else "")
-        prefix = f"[{source}" + (f" – {chuong}" if chuong else "") + f" – {dieu}]"
+        prefix = f"[{source}" + (f" – {section_chuong}" if section_chuong else "") + f" – {dieu}]"
         units = _join_units(body_lines)
         body = "\n".join(units)
         if not body.strip() and not title:
             continue
         pieces = [body] if len(prefix) + len(body) <= MAX_CHARS else _pack(units, TARGET_CHARS)
         for p in pieces or [body]:
-            chunks.append(Chunk(f"{prefix}\n{p}".strip(), dieu=dieu, chuong=chuong))
+            chunks.append(Chunk(f"{prefix}\n{p}".strip(), dieu=dieu, chuong=section_chuong))
     return _merge_tiny(chunks)
 
 

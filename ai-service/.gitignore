@@ -1,6 +1,8 @@
 # Môi trường ảo & Khóa bí mật
 .env
+.env.*
 .venv/
+.venv-bench/
 env/
 venv/
 
@@ -20,6 +22,7 @@ __pycache__/
 .pytest_cache/
 db_compare/
 indexing_vector.ipynb
+benchmarks/
 
 # GitNexus & AI Assistant local
 .gitnexus/

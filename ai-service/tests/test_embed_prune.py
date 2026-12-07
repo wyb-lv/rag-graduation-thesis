@@ -71,3 +71,26 @@ def test_prune_ignores_unmanaged_preseeded_corpus_vectors(monkeypatch):
 
     assert embed_service.prune_vectors({1}) == [2]
     assert deleted_ids == [2]
+
+
+def test_consumer_delete_propagates_qdrant_error(monkeypatch):
+    class BoomQdrant:
+        def delete(self, **kwargs):
+            raise RuntimeError("qdrant down")
+
+    monkeypatch.setattr(embed_service, "_get_qdrant", lambda: BoomQdrant())
+    with pytest.raises(RuntimeError):
+        embed_consumer._process_job({"action": "DELETE", "documentId": 7})
+
+
+def test_prune_vectors_isolates_single_delete_failure_and_returns_only_deleted(monkeypatch):
+    qdrant = FakeQdrant(pages={None: ([1, 2, 3], None)})
+    monkeypatch.setattr(embed_service, "_get_qdrant", lambda: qdrant)
+
+    def flaky_delete(doc_id: int):
+        if doc_id == 2:
+            raise RuntimeError("transient qdrant error")
+        return 1
+
+    monkeypatch.setattr(embed_service, "delete_document_vectors", flaky_delete)
+    assert embed_service.prune_vectors({1}) == [3]

@@ -42,6 +42,41 @@ def test_tts_endpoint_returns_audio_mpeg(monkeypatch):
     assert resp.content.startswith(b"ID3-FAKE-MP3-BYTES")
 
 
+def test_tts_endpoint_closes_chunk_iter_on_empty_and_normal_streams(monkeypatch):
+    closed_flags: list[bool] = []
+
+    class TrackingIter:
+        def __init__(self, chunks):
+            self._chunks = list(chunks)
+            self._idx = 0
+            self.closed = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._idx >= len(self._chunks):
+                raise StopAsyncIteration
+            val = self._chunks[self._idx]
+            self._idx += 1
+            return val
+
+        async def aclose(self):
+            self.closed = True
+            closed_flags.append(True)
+
+    monkeypatch.setattr(tts, "stream_speech_chunks", lambda **kw: TrackingIter([]))
+    resp_empty = client.post("/tts", json={"text": "Xin chào."})
+    assert resp_empty.status_code == 204
+    assert len(closed_flags) == 1
+
+    monkeypatch.setattr(tts, "stream_speech_chunks", lambda **kw: TrackingIter([b"ID3-A", b"ID3-B"]))
+    resp_ok = client.post("/tts", json={"text": "Xin chào."})
+    assert resp_ok.status_code == 200
+    assert resp_ok.content == b"ID3-AID3-B"
+    assert len(closed_flags) == 2
+
+
 def test_tts_empty_or_whitespace_returns_400_or_422():
     resp = client.post("/tts", json={"text": "   "})
     assert resp.status_code == 400
@@ -485,3 +520,29 @@ def test_find_hits_voice_mode_uses_dense_gate_and_skips_rewrite_rerank(monkeypat
     assert len(hits) == 4
     assert len(ok_q.calls) == 2
     assert hits[0]["rerank_score"] is None
+
+
+def test_voice_payload_drops_empty_loai_van_ban_and_end_stream_runs_on_event_loop():
+    import asyncio
+    import threading
+
+    req = api._voice_payload("Hoc phi bao nhieu?", None, None, None, None, ["", "  "], None)
+    assert req.loai_van_ban is None
+
+    async def verify_end_stream():
+        loop_thread = threading.get_ident()
+        seen = {}
+
+        class FakeSess:
+            def release(self):
+                seen["release_thread"] = threading.get_ident()
+
+        class FakeIter:
+            async def aclose(self):
+                seen["aclose_thread"] = threading.get_ident()
+
+        t = SimpleNamespace(session=FakeSess())
+        await api._end_stream(t, aiter=FakeIter())
+        assert seen == {"aclose_thread": loop_thread, "release_thread": loop_thread}
+
+    asyncio.run(verify_end_stream())

@@ -10,7 +10,7 @@ Mô tả này khớp với code tại thời điểm viết; khi code đổi th�
 1. **Hỏi đáp RAG**: nhận câu hỏi, tìm đoạn quy định liên quan trong Qdrant, sinh câu trả lời có trích dẫn bằng LLM (Groq Qwen).
 2. **OCR + lập chỉ mục (embed)**: nhận job OCR của file-service (PDF / DOCX / ảnh), lấy chữ + bảng, chia đoạn, tạo vector, ghi vào Qdrant.
 
-Không có database riêng: dữ liệu vector nằm ở Qdrant, văn bản gốc nằm ở file-service. Ngoại lệ tùy chọn: lịch sử hội thoại ngắn hạn của từng `session_id` (mục 3, 5), mặc định nằm trong RAM của tiến trình.
+Lưu trữ bên ngoài: vector và payload nằm ở Qdrant, văn bản gốc/OCR nằm ở file-service, lịch sử hội thoại dài hạn (để người dùng xem lại qua `/conversations`) nằm ở MongoDB (`conversations.py`), và lịch sử ngắn hạn theo `session_id` nằm trong RAM/SQLite của tiến trình (`session.py`).
 
 ## 2. Vị trí trong hệ thống
 
@@ -18,13 +18,13 @@ Không có database riêng: dữ liệu vector nằm ở Qdrant, văn bản gố
 FE (React, :5173) ──► nginx (:9090) ──► api-gateway ──┬─► auth-service  (:8081, gRPC :9091)
                       rate limit, LB    JWT + CORS      ├─► file-service  (:8080)  ── job OCR ─► RabbitMQ ─┐
                                                         └─► ai-service    (:8000 trong container,        │
-                                                                          :8001 trên máy host) ◄─────────┘
+                                                                          127.0.0.1:8001 trên host) ◄────┘
                                                    │  embed job (queue ai-service.embed.jobs)
                                                    ├─► Qdrant (:6333)   collection quy_dinh_hybrid_v4
                                                    └─► Groq API (LLM)
 ```
 
-- FE **chỉ gọi gateway**. Route sang ai-service: `/api/ai/ask`, `/api/ai/ask/stream`, `/api/ai/health`, `/api/ai/embed[/{id}]` (gateway bỏ tiền tố `/api/ai`).
+- FE **chỉ gọi gateway**. Route sang ai-service (gateway bỏ tiền tố `/api/ai`): `/api/ai/ask`, `/api/ai/ask/stream`, `/api/ai/conversations[/{id}]`, `/api/ai/stt`, `/api/ai/tts`, `/api/ai/ask/voice/stream`, `/api/ai/call/greeting`, `/api/ai/call/turn`, `/api/ai/health`, `/api/ai/embed[/{id}]`.
 - **CORS do gateway lo.** ai-service không được thêm `CORSMiddleware` (xem mục 9).
 - Cả hệ thống chạy bằng `docker-compose up -d` ở thư mục gốc repo (trên máy Windows này gõ `docker-compose`, có dấu gạch).
 
@@ -48,7 +48,7 @@ Thứ tự trong một request:
 3. Câu trả lời cố định (chào hỏi, bị chặn, off_topic, clarify) **không** gọi encoder, Qdrant, reranker hay Groq và có `sources=[]`.
 4. Câu còn lại chạy RAG bên dưới, với `standalone_query` (nếu có) làm câu truy vấn cho encode/retrieve/rerank. Prompt trả lời vẫn mang câu hỏi gốc trong `<question>`.
 5. **Dựng prompt** – `qm.build_messages`: mỗi đoạn là `<chunk n="i">` trong `<context>`, lịch sử (nếu có) trong `<history>` (nhãn `Người dùng:`/`Trợ lý:`, mỗi tin gọn thành một dòng), câu hỏi trong `<question>`; thẻ `context/question/chunk/history/facts/system/assistant/user` xuất hiện trong dữ liệu bị đổi thành `[...]`. `SYSTEM_PROMPT` = `BASE_SYSTEM_PROMPT` (luật cũ, giữ nguyên) + 3 luật chống injection (luật 4 nói `<history>` chỉ là dữ liệu để hiểu câu hỏi) + canary (`guard.harden_prompt`).
-6. **Đầu ra** – `qm.ask` (`/ask`) và `qm.generate_answer_stream` (`/ask/stream`), sau ThinkFilter, chỉ xét text hiển thị: `guard.check_output` thất bại nếu lộ canary, ≥ 12 từ liên tiếp của system prompt (trừ câu từ chối được phép nói nguyên văn), khóa `gsk_…`/thông tin đăng nhập `amqp://`, `NAME=value` của biến bí mật, hoặc đúng giá trị `GROQ_API_KEY`. `/ask` trả `GUARD_REFUSAL_ANSWER` (`in_scope=false`, `sources=[]`, `intent=blocked`); `/ask/stream` kiểm tra trên cửa sổ trượt 600 ký tự cuối + delta mới *trước khi* gửi delta, thất bại thì phát `{"event":"error"}` (không có `[DONE]`).
+6. **Đầu ra** – `qm.ask` (`/ask`) và `qm.generate_answer_stream` (`/ask/stream`), sau ThinkFilter, chỉ xét text hiển thị: `guard.check_output` thất bại nếu lộ canary, ≥ 12 từ liên tiếp của system prompt (trừ câu từ chối được phép nói nguyên văn), khóa `gsk_…`/`AIza…`/`sk_…`, chuỗi kết nối có thông tin đăng nhập (`amqp://`, `mongodb://`, `mongodb+srv://`), `NAME=value` của biến bí mật, hoặc đúng giá trị `GROQ_API_KEY` / `GEMINI_API_KEY` / `ELEVENLABS_API_KEY` / `INTERNAL_TOKEN`. `/ask` trả `GUARD_REFUSAL_ANSWER` (`in_scope=false`, `sources=[]`, `intent=blocked`); `/ask/stream` kiểm tra trên cửa sổ trượt 600 ký tự cuối + delta mới *trước khi* gửi delta, thất bại thì phát `{"event":"error"}` (không có `[DONE]`).
 7. **Lưu lượt**: câu hỏi chuẩn hóa + câu trả lời cuối + `intent` + `khoa`/`kho` hiệu lực, **sau khi câu trả lời hoàn tất** (với `/ask/stream`: sau delta cuối, trước `[DONE]`). Không lưu `injection`, `off_topic`, câu bị guard đầu ra chặn, stream lỗi. Lỗi khi lưu chỉ ghi log, không làm hỏng câu trả lời.
 8. Mỗi request có router ghi một dòng `router intent=… conf=… action=… model=… cached=… fallback=… failure=… latency_ms=… session=<8 ký tự hash> history_turns=… note=…`. Không bao giờ log nội dung câu hỏi, lịch sử, khóa Gemini hay canary.
 
@@ -58,12 +58,17 @@ Thứ tự trong một request:
    - `dense` (1024 chiều) lấy từ `encoders.encode_texts([question])` (BGE-M3 qua sentence-transformers, GPU);
    - `bm25` là `bm25.bm25_query_vector(question)` ([app/bm25.py](app/bm25.py), CPU): token âm tiết + bigram, IDF do Qdrant nhân lúc truy vấn;
    Nhánh nào không có token (câu hỏi toàn dấu câu) bị bỏ; không còn nhánh nào thì dùng dense.
-2. `retrieve()`: **một** request `query_points` tới Qdrant, mỗi nhánh là một `Prefetch` (limit `TOP_K_RETRIEVAL`=10); Qdrant hợp nhất các nhánh bằng **RRF** ở phía server và trả `TOP_K_RETRIEVAL` ứng viên (mỗi chunk chỉ ra một lần dù nằm trong nhiều danh sách). **Lọc metadata trước khi tìm vector**: cùng một filter (`kho`, văn bản còn hiệu lực tại `reference_date` mặc định hôm nay, `khoa` của sinh viên, `loai_van_ban` nếu có) được gắn vào từng Prefetch; Qdrant áp nó ngay trong lúc tìm (có payload index) chứ không lọc sau khi đã lấy top-k, và nhánh nào thiếu filter sẽ trả cả đoạn ngoài phạm vi. Chỉ còn một nhánh thì truy vấn thẳng nhánh đó (điểm là điểm của nhánh, không phải RRF). Mode `dense` luôn chỉ dùng dense, bỏ qua `HYBRID_LEGS`.
+2. `retrieve()`: **một** request `query_points` tới Qdrant, mỗi nhánh là một `Prefetch` (limit `TOP_K_RETRIEVAL`=10); Qdrant hợp nhất các nhánh bằng **RRF** ở phía server và trả `TOP_K_RETRIEVAL` ứng viên (mỗi chunk chỉ ra một lần dù nằm trong nhiều danh sách). **Lọc metadata trước khi tìm vector**: cùng một filter (`kho`, văn bản còn hiệu lực tại `reference_date` mặc định hôm nay, `khoa` của sinh viên, `loai_van_ban` nếu có) được gắn vào từng Prefetch; Qdrant áp nó ngay trong lúc tìm (có payload index) chứ không lọc sau khi đã lấy top-k, và nhánh nào thiếu filter sẽ trả cả đoạn ngoài phạm vi. Chỉ còn một nhánh thì truy vấn thẳng nhánh đó (điểm là điểm của nhánh, không phải RRF).
    **Viết lại câu hỏi** (luôn chạy): `find_hits` gọi [app/rag/query_rewrite.py](app/rag/query_rewrite.py) cho Qwen viết lại câu tìm kiếm (sau router thì là `standalone_query` của router). `retrieve(..., alt_question=...)` tìm `dense` + `bm25` cho **cả hai câu** (4 danh sách) rồi RRF **một lần** trên tất cả, trong **một** request `query_points` (các Prefetch nằm phẳng, không lồng nhau; filter gắn ở từng Prefetch như trên). Chunk nằm trong nhiều danh sách chỉ ra một lần (Qdrant gộp theo id; kho đo 2026-10 gồm 1311 chunk không có cặp nào trùng nội dung nên không cần dedup thêm). Danh sách hợp nhất vẫn `TOP_K_RETRIEVAL` ứng viên và reranker chấm **cả hai câu** (điểm trung bình, `rerank(..., alt_question=...)`). Chấm riêng câu gốc thì từ lóng như "rớt môn" chỉ được ~0,1 (reranker không hiểu) nên đoạn đúng bị loại dưới ngưỡng, còn câu viết lại bằng từ chính thức được ~0,9. Qwen lỗi / trả rỗng / trùng câu gốc → tìm một câu như cũ, không báo lỗi.
 3. `rerank()`: `Horizon-Labs/multilingual-reranker-base` (CrossEncoder, sentence-transformers) chấm lại từng cặp (câu hỏi, đoạn), giữ `TOP_K_RERANK` (5) đoạn tốt nhất.
 4. `find_hits()` lọc theo ngưỡng: giữ đoạn có `rerank_score >= RERANK_MIN_SCORE` (0.2, điểm sigmoid 0..1).
 5. Không còn đoạn nào → trả `in_scope=false`, `sources=[]`, câu cố định `NO_RESULT_ANSWER`, **không gọi LLM**.
-6. Còn đoạn → `build_messages()` ghép các đoạn thành context (`[Đoạn i] Tài liệu: ...`, đúng thứ tự rerank) và `groq_client` gọi Qwen với `SYSTEM_PROMPT` (trả lời tiếng Việt, mỗi ý kèm trích dẫn `[Tên văn bản, Điều X, Khoản Y]`, không bịa số Điều).
+6. Còn đoạn → `build_messages()` ghép các đoạn thành context (`<chunk n="i">` trong `<context>`, đúng thứ tự rerank) và `groq_client` gọi Qwen với `SYSTEM_PROMPT` (trả lời tiếng Việt, mỗi ý kèm trích dẫn `[Tên văn bản, Điều X, Khoản Y]`, không bịa số Điều).
+
+**Voice & Call** (`/stt`, `/tts`, `/ask/voice/stream`, `/call/greeting`, `/call/turn`, code: [app/speech/stt.py](app/speech/stt.py), [app/speech/tts.py](app/speech/tts.py)):
+- **STT**: kiểm tra dung lượng (`<= MAX_AUDIO_BYTES`), Magic Bytes và lọc khoảng lặng VAD; mặc định `STT_PROVIDER=elevenlabs` (`scribe_v2`, fallback Groq Whisper `whisper-large-v3` khi lỗi/cooldown) + sửa lỗi đồng âm học vụ HSU (`stt_phonetic_rules.jsonl`).
+- **TTS**: chuẩn hóa văn bản HSU (`tts_rules.jsonl`), tách câu + Prefetch Pipeline + LRU Cache + Circuit Breaker; mặc định `TTS_PROVIDER=elevenlabs` (`eleven_flash_v2_5`, fallback Google TTS, và Edge-TTS khi `TTS_PROVIDER=edge` hoặc `EDGE_TTS_ENABLED=true`). Chỉ cache chunk sau khi stream kết thúc sạch dưới key theo từng provider.
+- **Voice RAG Fast-Path** (riêng `/call/turn`): mở song song `encoders.encode_texts` với `_plan` (Router Gemini); khi chạy RAG (`voice_mode=True`), `_find_hits_voice()` chỉ tìm nhánh `dense` với `VOICE_TOP_K` (4) và lọc theo `VOICE_DENSE_MIN_SCORE` (0.55), bỏ qua query rewrite và cross-encoder rerank để giảm độ trễ, rồi stream khẩu ngữ (`VOICE_CALL_SYSTEM_PROMPT`, `VOICE_MAX_TOKENS`=320) thẳng qua TTS. `/ask`, `/ask/stream` và `/ask/voice/stream` vẫn giữ nguyên pipeline Hybrid + Rerank đầy đủ.
 
 Luôn chạy hybrid (các nhánh của `HYBRID_LEGS`, RRF) rồi rerank; không còn chọn mode (đã bỏ `mode`/`RAG_MODE`; client cũ vẫn gửi `mode` thì bị bỏ qua). Request có thêm `loai_van_ban` (danh sách, ví dụ `["thong_bao"]`) để chỉ tìm trong các loại văn bản đó; bỏ trống thì không lọc.
 
@@ -91,7 +96,7 @@ Code: [app/ingest/embed_consumer.py](app/ingest/embed_consumer.py) → [app/inge
 
 1. file-service OCR xong → publish job vào exchange `file-service.embed` (routing key `embed.jobs`).
 2. `embed_consumer` chạy trong **thread nền** (khởi động ở `lifespan`; broker chưa lên thì tự thử lại). Queue `ai-service.embed.jobs` là quorum queue, có dead-letter queue `ai-service.embed.jobs.dead`; lỗi xử lý thì `nack` không requeue.
-3. Message: `documentId`, `source` (tên tài liệu), `kho`, `hieuLucTu`, `hieuLucDen`, `text` (tùy chọn), `action` (`UPSERT` hoặc `DELETE`). Nếu không có `text`, consumer gọi `GET {FILE_SERVICE_URL}/api/documents/{id}/text`.
+3. Message: `documentId`, `source` (tên tài liệu), `kho`, `hieuLucTu`, `hieuLucDen`, `text` (tùy chọn), `action` (`UPSERT`, `DELETE`, hoặc `PRUNE` kèm `keepIds` để xóa các vector có `managed=True` nhưng `document_id` không còn trong `keepIds`). Nếu không có `text` (khi `UPSERT`), consumer gọi `GET {FILE_SERVICE_URL}/api/documents/{id}/text`.
 4. `embed_document()`:
    - `chunker.chunk_document()` chia theo cấu trúc **Chương → Điều → khoản → điểm**; văn bản không có Điều (thông báo, biểu mẫu) thì gom theo khoản/đoạn.
    - **Xóa vector cũ theo `document_id` rồi mới ghi vector mới** (re-OCR/re-embed không bị trùng).
@@ -118,7 +123,7 @@ Collection `quy_dinh_hybrid_v4` (tên đặt bằng `QDRANT_COLLECTION`) có cá
 
 Collection `quy_dinh_hybrid` (dense-only), `quy_dinh_hybrid_v2` (dense BGE-M3 + BM25, kho cũ) và `quy_dinh_hybrid_v3` (dense Vietnamese_Embedding_v2 + BM25) cũ không còn được dùng và không bị code động tới; môi trường khác embed lại tài liệu qua `/embed` hoặc RabbitMQ. Đổi model embedding thì đổi tên collection (`QDRANT_COLLECTION`) rồi embed lại mọi tài liệu: vector hai model cùng 1024 chiều nên trộn chung một collection không báo lỗi mà xếp hạng sai.
 
-Payload mỗi điểm: `document_id`, `source`, `text`, `paragraph_index`, `loai_van_ban`, `dieu`, `chuong`, và tùy chọn `kho`, `hieu_luc_tu`, `hieu_luc_den`, `khoa`, `khoa_tu`, `khoa_den`. Có payload index cho `kho`, `doi_tuong`, `loai_van_ban` (keyword), `hieu_luc_*` (datetime), `khoa_*` (integer) khi collection được tạo bởi `qdrant_setup.create_collection()`. Tên các field đổi ở các hằng số `FIELD_*` trong [app/config.py](app/config.py).
+Payload mỗi điểm: `document_id`, `source`, `text`, `paragraph_index`, `loai_van_ban`, `dieu`, `chuong`, `managed` (nếu do consumer từ file-service nạp), và tùy chọn `kho`, `hieu_luc_tu`, `hieu_luc_den`, `khoa`, `khoa_tu`, `khoa_den`. Có payload index cho `kho`, `doi_tuong`, `loai_van_ban` (keyword), `hieu_luc_*` (datetime), `khoa_*` (integer) khi collection được tạo bởi `qdrant_setup.create_collection()`. Tên các field đổi ở các hằng số `FIELD_*` trong [app/config.py](app/config.py).
 
 Volume dữ liệu thật trên máy dev: `model_qdrant_storage` (đặt qua `QDRANT_VOLUME` trong `.env` gốc). Đổi tên volume là mất index hiện có.
 
@@ -131,20 +136,23 @@ Bảng `chat_turns` (LlamaIndex `SQLAlchemyChatStore`; các cột `key`, `timest
 ```
 ai-service/
 ├── app/
-│   ├── api.py                    # Điểm vào FastAPI (app.api:app): /health /ask /ask/stream /embed
-│   ├── config.py                 # Toàn bộ cấu hình: hằng số + 4 biến đọc từ env / .env (xem mục 7)
+│   ├── api.py                    # Điểm vào FastAPI (app.api:app): /health /ask /ask/stream /conversations /embed /stt /tts /call/*
+│   ├── config.py                 # Toàn bộ cấu hình: hằng số + các biến env đọc từ .env / môi trường (xem mục 7)
+│   ├── bm25.py                   # Tokenizer syllable / syllable_bigram và sparse vector BM25 tự viết
+│   ├── conversations.py          # Lưu trữ hội thoại dài hạn trên MongoDB (/conversations)
 │   ├── texts.py                  # Đọc app/texts/ (read_text / read_json / read_rules); sai file là lỗi ngay lúc import, kèm tên file và số dòng
 │   ├── texts/                    # Prompt và dữ liệu không nằm trong code: router_prompt.txt, answer_system.txt, security_rules.txt (có {canary}), query_rewrite_prompt.txt,
-│   │                             #   answers.json (câu trả lời cố định, {ABOUT} dùng chung), stt_domain_prompt.txt, stt_phonetic_rules.jsonl, tts_rules.jsonl, document_types.jsonl (loại văn bản)
+│   │                             #   answers.json, stt_domain_prompt.txt, stt_phonetic_rules.jsonl, tts_rules.jsonl, document_types.jsonl, appendix_skip.jsonl
 │   ├── session.py                # Lịch sử hội thoại ngắn hạn theo session_id (LlamaIndex Memory trên SQLite), lock từng session, TTL/LRU
 │   ├── router/
-│   │   ├── router_llm.py         # Router Gemini (httpx, REST): prompt, RouteDecision, limiter RPM, cache, chính sách (off_topic/clarify/...)
+│   │   ├── router_llm.py         # Router Gemini (httpx, REST, shared AsyncClient): prompt, RouteDecision, limiter RPM, cache, chính sách
 │   │   ├── examples/             # Ví dụ few-shot của router, mỗi dòng *.jsonl một ví dụ (rag, small_talk, off_topic, clarify, injection); nạp lúc import, sửa xong nhớ tăng ROUTER_PROMPT_VERSION
 │   │   ├── guard.py              # Chuẩn hóa câu hỏi, vô hiệu hóa thẻ phân cách, system prompt có rào + canary, guard đầu ra (không còn luật từ khóa)
 │   │   └── small_talk.py         # enum Intent + câu trả lời cố định (reply_for); không còn bộ phân loại từ khóa
 │   ├── qdrant_setup.py           # Tạo collection (dense+bm25+payload index), kiểm tra nhánh lúc khởi động
 │   ├── rag/
-│   │   └── query_model.py        # Pipeline RAG: filter, retrieve (RRF), rerank, prompt, ngưỡng
+│   │   ├── query_model.py        # Pipeline RAG + Voice RAG Fast-Path (_find_hits_voice, retrieve, rerank, prompt, ngưỡng)
+│   │   └── query_rewrite.py      # Viết lại câu truy vấn tìm kiếm bằng Qwen
 │   ├── models/
 │   │   └── encoders.py           # Singleton model embedding (SentenceTransformer) + reranker (CrossEncoder); lock suy luận; xử lý CUDA OOM
 │   ├── llm/
@@ -156,17 +164,16 @@ ai-service/
 │   │   └── markdown.py           # Bảng Markdown, đổi bảng HTML của PaddleOCR-VL
 │   ├── ingest/
 │   │   ├── chunker.py            # Làm sạch OCR + chia chunk theo Chương/Điều/khoản
-│   │   ├── embed_service.py      # Chunk → encode → upsert Qdrant; xóa vector theo document_id
+│   │   ├── embed_service.py      # Chunk → encode → upsert Qdrant; xóa & prune vector theo document_id
 │   │   └── embed_consumer.py     # RabbitMQ consumer (thread nền, tự reconnect)
 │   └── speech/
-│       ├── stt.py                # STT: kiểm tra Magic Bytes, lọc khoảng lặng VAD, Groq Whisper & sửa lỗi đồng âm học vụ HSU
-│       └── tts.py                # TTS: chuẩn hóa văn bản HSU, tách câu, Prefetch Pipeline, Circuit Breaker & LRU Cache
+│       ├── stt.py                # STT: Magic Bytes, VAD, ElevenLabs Scribe v2 (fallback Groq Whisper) & sửa lỗi đồng âm HSU
+│       └── tts.py                # TTS: chuẩn hóa văn bản HSU, tách câu, Prefetch Pipeline, Circuit Breaker, LRU Cache & ElevenLabs Flash v2.5 (fallback Google/Edge)
 ├── scripts/
 │   └── calibrate_rerank.py       # Hiệu chỉnh ngưỡng RERANK_MIN_SCORE
-├── tests/                        # pytest (api stream, chunker, encoders, groq, khoa filter, OOM, qdrant, pipeline, reranker, hybrid legs, query rewrite, embed, guard, small talk, guard pipeline, router_llm, session, router+session qua API, corpus router, live)
-│   └── data/                     # guard_attacks.txt / guard_legit.txt (corpus tấn công và câu quy chế thật, dùng cho test guard)
-├── conftest.py                   # Gom .pyc của pytest vào __pycache__ duy nhất ở gốc (xem mục 8)
-├── __pycache__/                  # Cache bytecode duy nhất của dự án (gitignore, dockerignore), sinh khi chạy trên host
+├── tests/                        # pytest offline (unit tests + data/ + conftest.py chặn mạng ngoài & MongoDB thật)
+│   ├── conftest.py               # Chặn socket ngoài localhost & noop MongoDB cho unit tests; bỏ qua `live` nếu không chọn `-m live`
+│   └── data/                     # guard_attacks.txt / guard_legit.txt
 ├── Dockerfile                    # python:3.13-slim; torch cu126 (GPU) hoặc cpu qua build-arg TORCH_INDEX_URL
 ├── requirements.txt / constraints.txt
 ├── API.md                        # Đặc tả endpoint
@@ -175,7 +182,7 @@ ai-service/
 
 ## 7. Cấu hình quan trọng
 
-**Bốn** biến cũ được đọc từ môi trường (`ai-service/.env`, `environment` của compose, `ENV` của Dockerfile): `GROQ_API_KEY` và `GROQ_QWEN_MODEL` (trong `.env`), `QDRANT_URL` (compose đặt `http://qdrant:6333`), `GROQ_CACHE_DIR` (Dockerfile đặt `/data/groq_cache`); **cộng nhóm router/session** (`ROUTER_*`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `SESSION_*`) đọc cùng cách, đổi không cần build lại. Mọi giá trị còn lại là hằng số trong [app/config.py](app/config.py); tên trong bảng dưới là tên hằng số, sửa ở đó rồi `docker-compose up -d --build ai-service` (đặt biến môi trường hay `-e` **không** đổi được chúng). `RABBITMQ_URL` (mặc định `amqp://guest:guest@localhost:5672/`), `FILE_SERVICE_URL` do `embed_consumer.py` tự đọc từ môi trường. Hay dùng:
+Các biến được đọc từ môi trường (`ai-service/.env`, `environment` của compose, `ENV` của Dockerfile) qua `os.environ` / `_env(...)`: `GROQ_API_KEY`, `GROQ_QWEN_MODEL`, `QDRANT_URL`, `GROQ_CACHE_DIR`, `OCR_VL_URL`, `INTERNAL_TOKEN`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ROUTER_*`, `SESSION_*`, `MONGODB_*`, `STT_*`, `TTS_*`, `EDGE_TTS_ENABLED`, `ELEVENLABS_*`, `VOICE_*`, `MAX_AUDIO_BYTES`, `CALL_GREETING_TEXT`, `QUERY_REWRITE_TIMEOUT_S`, `WARMUP_WAIT_S`. Mọi giá trị còn lại (như `TOP_K_RETRIEVAL`, `TOP_K_RERANK`, `HYBRID_LEGS`, `BM25_*`, `FIELD_*`) là hằng số trong [app/config.py](app/config.py), đổi ở đó rồi build lại `ai-service`. `RABBITMQ_URL`, `FILE_SERVICE_URL` do consumer tự đọc từ môi trường. Hay dùng:
 
 | Biến | Ý nghĩa |
 |---|---|
@@ -186,7 +193,7 @@ ai-service/
 | `TOP_K_RETRIEVAL`, `TOP_K_RERANK` | Số ứng viên lấy từ Qdrant và số đoạn đưa vào LLM |
 | `HYBRID_LEGS` | Các nhánh của pipeline hybrid, lấy từ `dense`, `bm25`, phân cách bằng dấu phẩy. Mặc định `dense,bm25`. Tên khác thì truy vấn báo `ValueError` |
 | `BM25_TOKENIZER` / `BM25_K1` / `BM25_B` / `BM25_AVG_LEN` | Hằng số trong `config.py` cho nhánh BM25 (`syllable_bigram`, 1,2, 0,75, 370,13 đo trên kho thật). `BM25_AVG_LEN` ghi vào trọng số lúc index nên đổi bất kỳ giá trị nào ở đây thì phải embed lại tài liệu; `BM25_AVG_LEN` là số token BM25 trung bình mỗi chunk trên kho thật (đo bằng `bm25.bm25_tokens`) |
-| `PAYLOAD_FIELD_LOAI_VAN_BAN` | Tên field payload cho `loai_van_ban` (mặc định `loai_van_ban`; chunker ghi sẵn field này) |
+| `FIELD_LOAI_VAN_BAN` | Tên field payload cho `loai_van_ban` (mặc định `loai_van_ban`; chunker ghi sẵn field này) |
 | `RERANK_MIN_SCORE` | Ngưỡng liên quan của reranker (sigmoid 0..1), `0.2`. Đo lại 2026-11-11 với multilingual-reranker-base trên 1319 chunk (27 câu trong phạm vi, 10 câu lạc đề): hai nhóm tách được. Đoạn tốt nhất của câu trong phạm vi ≥ 0,327 (câu ngắn "Học phí bao nhiêu?" ~0,94), câu lạc đề cao nhất 0,296 (câu gần chủ đề), còn lại ≤ 0,142. `0.2` giữ 27/27 câu đúng, chặn 9/10 câu lạc đề; `0.3` chặn đủ 10/10 nhưng chỉ cách điểm thấp nhất của câu đúng 0,03. Đổi model/corpus/nhánh truy vấn thì đo lại bằng `scripts/calibrate_rerank.py` |
 | `EMBED_DEVICE`, `RERANK_DEVICE`, `RERANK_CPU_ON_OOM` | Thiết bị; GPU nhỏ (4GB) có thể đẩy reranker sang CPU |
 | (warm-up) | Luôn nạp model ngay khi khởi động; `/health` báo `models: pending/ready/error` |
@@ -206,7 +213,7 @@ ai-service/
 | `SESSION_TTL_S`, `SESSION_MAX_SESSIONS` | Env, `1800` / `200`. Hết hạn (từ lượt lưu cuối) hoặc vượt số session thì xóa (LRU) |
 | `SESSION_MAX_TURNS`, `SESSION_MAX_HISTORY_TOKENS` | Env, `6` / `1500` (vẫn nhỏ vì Groq chỉ ~8K TPM). Lấy cái nhỏ hơn; mỗi tin cắt `SESSION_MESSAGE_MAX_CHARS`=1500 |
 
-`config.py` gọi `load_dotenv(override=True)` nên **`.env` ghi đè biến môi trường**. Vì vậy `.env` bị loại khỏi image (`.dockerignore`) để không đè `QDRANT_URL` của compose. Hằng số `HYBRID_LEGS` ghi sai tên nhánh thì server vẫn khởi động (chỉ cảnh báo trong log) và mọi truy vấn hybrid lỗi `ValueError`. Kiểm tra ngay lúc import (sai thì `ValueError`, không in giá trị bí mật): `SESSION_STORE`, `SESSION_DB_URI` khi `sqlite` (thiếu `GEMINI_MODEL` chỉ cảnh báo lúc khởi động).
+`config.py` gọi `load_dotenv(override=False)` nên **biến môi trường do hệ thống / `docker-compose` truyền vào giữ ưu tiên cao hơn `.env`**, chỉ biến nào chưa đặt mới đọc từ `.env` (`.env` vẫn bị `.dockerignore` loại khỏi image để không rò rỉ bí mật). Hằng số `HYBRID_LEGS` ghi sai tên nhánh thì server vẫn khởi động (chỉ cảnh báo trong log) và mọi truy vấn hybrid lỗi `ValueError`. Kiểm tra ngay lúc import (sai thì `ValueError`, không in giá trị bí mật): `SESSION_STORE`, `SESSION_DB_URI` khi `sqlite` (thiếu `GEMINI_MODEL` chỉ cảnh báo lúc khởi động).
 
 ## 8. Chạy và kiểm thử
 
@@ -214,29 +221,29 @@ ai-service/
 - **Cần NVIDIA GPU** (compose đặt `deploy.resources.reservations.devices`). Máy không có GPU: xóa khối đó và build với `TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu`.
 - Model embedding + reranker (~3GB) lưu ở volume `kltn_hf_cache`; lần đầu tải rất lâu.
 - **Chạy tay**: `uvicorn app.api:app --port 8000` (cần Qdrant và `.env`).
-- **Test** (trong thư mục `ai-service`, cấu hình ở `pytest.ini`): `python -m pytest -m "not integration"` là unit test, không cần mạng (router được thay tại `router_llm._complete`; encoder, Qdrant, reranker và Groq là bản giả). Test `live` gọi Gemini thật (tốn quota) bị bỏ qua mọi lúc trừ khi chọn rõ `python -m pytest -m live`. Test `integration` cần Qdrant ở `QDRANT_URL` và chỉ dùng collection tạm `test_*` (tự xóa, không đụng collection thật): `tests/test_qdrant_hybrid.py`. `tests/test_encoders.py` cần thêm model embedding thật nên chạy trong container (dừng ai-service trước để có VRAM). Xem mục 10 về test còn hỏng.
-- **Bytecode (`__pycache__`)**: `app/` không có `__init__.py` (namespace package, như `scripts/` và `tests/`) và dự án chỉ có **một** `__pycache__` ở gốc `ai-service`. `pytest` tự làm vậy nhờ [conftest.py](conftest.py). Với `uvicorn` hay script chạy tay trên máy host, đặt biến môi trường trước khi chạy, nếu không Python sẽ tạo lại `__pycache__` cạnh từng thư mục: PowerShell `$env:PYTHONPYCACHEPREFIX = "$PWD\__pycache__"`, bash `export PYTHONPYCACHEPREFIX="$PWD/__pycache__"`. Python gom cache vào một thư mục thì bỏ qua cache sẵn có của thư viện, nên lần chạy đầu chậm thêm khoảng 25 giây và cache nặng ~100MB (phần lớn là torch, transformers). Muốn không có cache nào thì đặt `PYTHONDONTWRITEBYTECODE=1`; Docker đã đặt sẵn nên container không có `__pycache__`.
+- **Test** (trong thư mục `ai-service`, cấu hình ở `pytest.ini`): `.venv/bin/pytest -m "not integration and not live"` chạy toàn bộ unit test offline (không cần mạng nhờ `tests/conftest.py` chặn socket ngoài localhost và mock MongoDB; router/encoder/Qdrant/reranker/Groq/TTS dùng bản giả). Test `live` gọi Gemini thật (`pytest -m live`), còn `integration` cần Qdrant / model thật (`tests/test_qdrant_hybrid.py`, `tests/test_encoders.py`).
+- **Bytecode (`__pycache__`)**: `app/` không có `__init__.py` (namespace package, như `scripts/` và `tests/`). Nếu muốn gom cache về một nơi hoặc tắt ghi `.pyc` trên host, đặt `PYTHONPYCACHEPREFIX` hoặc `PYTHONDONTWRITEBYTECODE=1` (Docker đã đặt sẵn `PYTHONDONTWRITEBYTECODE=1`).
 - **Đo lại ngưỡng rerank trong container**: `docker-compose run --rm --no-deps ai-service python -m scripts.calibrate_rerank` (muốn đo trên collection/nhánh khác thì sửa `QDRANT_COLLECTION`/`HYBRID_LEGS` trong `app/config.py` và build lại; `-e` không còn đổi được chúng) (GPU 4GB không đủ chạy song song với ai-service đang chạy, hãy `docker-compose stop ai-service` trước).
 - Tài khoản demo để gọi qua gateway: `demo_hsu` / `Password@123` (seed của auth-service). Token JWT sống 15 phút.
 
 ## 9. Bẫy đã gặp (đọc trước khi sửa)
 
 - **Không thêm CORS ở đây.** Gateway đã gắn `Access-Control-Allow-Origin`; thêm một lần nữa ở ai-service làm response có 2 header, trình duyệt chặn `fetch`, FE rơi vào nhánh "mô phỏng" và báo "chưa kết nối được". `curl` không kiểm tra CORS nên không thấy lỗi này.
-- **Re-embed phải xóa vector cũ** theo `document_id` (đã làm trong `embed_document`). `delete_document_vectors` chỉ ghi log khi lỗi chứ không ném ngoại lệ, nên nếu xóa lỗi thì vector cũ vẫn còn.
+- **Re-embed và xóa vector** theo `document_id`: `delete_document_vectors` ghi log và **ném lại ngoại lệ** khi Qdrant lỗi (giúp consumer `nack` job và `/embed` trả 500 thay vì im lặng để lại vector cũ). `prune_vectors` bỏ qua danh sách rỗng và cô lập lỗi xóa theo từng `document_id`, chỉ trả về các ID xóa thành công.
 - Log `WARNING: Unsupported upgrade request` khi gateway gọi sang là **vô hại** (gateway thử nâng cấp HTTP/2 cleartext, uvicorn bỏ qua).
 - Chất lượng trả lời phụ thuộc chất lượng text OCR (PaddleOCR-VL cho trang scan; PDF có chữ hiển thị và DOCX đọc thẳng). Sửa OCR xong phải **chạy lại OCR và embed** tài liệu thì Qdrant mới cập nhật.
 - **OCR chung GPU 4GB với ai-service: rất sát, chưa đo.** Riêng model PaddleOCR-VL 0,9B bf16 chỉ ≈ 1,9 GB, nhưng cùng một GPU còn có: vLLM chiếm trước `gpu-memory-utilization` × tổng VRAM lúc khởi động (`configs.vlm_server_config` trong [../docker-compose.yml](../docker-compose.yml), `OCR_VLM_GPU_UTIL` trong `.env`, mặc định 0,6 ≈ 2,46 GB gồm cả model + KV cache; khi khởi động VRAM trống phải ≥ mức này, nếu không vLLM không chạy), container `paddleocr-vl-api` (PP-DocLayoutV3 + một tiến trình CUDA nữa), và ai-service đang giữ BGE-M3 + reranker (đo 1,5 GB). Cộng lại quanh 4 GB nên có thể vừa hoặc không. Sau khi `up`, xem `nvidia-smi`; nếu thiếu thì đặt `EMBED_DEVICE=cpu` / `RERANK_DEVICE=cpu` cho ai-service, hoặc dùng GPU lớn hơn (PaddleOCR khuyến nghị 0,7 cho RTX 3060 12GB). **Chưa chạy thử trên Docker thật.**
 - **RabbitMQ `consumer_timeout` mặc định 30 phút**: một job OCR giữ ack lâu hơn thì RabbitMQ đóng channel, job được giao lại (file-service bỏ qua job trùng của tài liệu đã xong). File scan rất dài cần tăng giá trị này ở RabbitMQ.
 - `PUT /internal/documents/{id}/ocr` của file-service yêu cầu header `X-Internal-Token` khớp `INTERNAL_TOKEN` (cùng biến ở file-service và ai-service, bắt buộc trong `.env`); chưa đặt token thì file-service từ chối mọi request. api-gateway cũng không định tuyến `/internal/**`. file-service không có xác thực người dùng (JWT kiểm ở gateway) nên cổng 8080 chỉ bind `127.0.0.1` trong `docker-compose.yml`; đừng publish ra interface khác.
-- Collection cũ `paragraphs` (`QDRANT_LEGACY_COLLECTION`) chỉ được đọc để lấy cấu hình HNSW, không ghi/xóa.
+- **Không đọc `paragraphs` để cấu hình HNSW**: collection mới do `qdrant_setup.create_collection()` tạo trực tiếp bằng `HNSW_M` / `HNSW_EF_CONSTRUCT`.
 - **Không có `__init__.py`**: Python 3.3+ nhận thư mục là package (namespace package). Cần thêm lại `__init__.py` rỗng nếu đóng gói bằng setuptools/PyInstaller, hoặc nếu có thư mục khác tên `app` nằm trên `sys.path` (namespace package sẽ gộp lẫn hai thư mục).
 - **Không còn luật từ khóa nào; Gemini là tuyến phòng thủ đầu tiên và nó có thể sai.** Tấn công diễn đạt lạ vẫn có thể lọt. Lớp bảo vệ thật nằm ở prompt có rào + canary + guard đầu ra + chuẩn hóa/vô hiệu thẻ phân cách. Router lỗi thì **mọi** câu hỏi (kể cả chào hỏi, tấn công) vào thẳng RAG. Không còn quét đoạn trích (indirect injection): một đoạn tài liệu chứa chỉ dẫn chỉ còn bị chặn bởi prompt rào và guard đầu ra. Script đo router (`eval_router`) đã bị xóa, còn trong git history.
 - **Cấu hình Gemini đã đo thật (2026-10, `gemini-3.5-flash-lite`).** `reasoning_effort="none"` (thinkingLevel minimal) làm `standalone_query` lặp vô hạn đến hết `max_tokens` (7/8 lần JSON bị cắt, ~5 s) nên mặc định là `low`. Mọi trường của `RouteDecision` phải **bắt buộc** trong schema (không đặt `= None`): trường tùy chọn bị Gemini bỏ qua, `clarify` mất `missing` và bị coi là rag. LiteLLM từng cảnh báo `temperature` của Gemini 3 sẽ bị gỡ; ta vẫn gửi `0` (live test qua). Độ trễ một lần gọi đo được 1,1–8,8 s (p50 ≈ 2,4 s, p95 ≈ 8,8 s, ~4.200 token prompt) nên `ROUTER_TIMEOUT_S` mặc định là 10 (với 4 một phần request rơi vào fallback RAG). Xấu nhất người dùng chờ `(1 + ROUTER_MAX_RETRIES) × ROUTER_TIMEOUT_S` = 20 s trước khi vào RAG; hạ `ROUTER_MAX_RETRIES` xuống 0 nếu muốn rút còn 10 s.
 - **Gói Gemini miễn phí cho Google dùng nội dung để cải thiện sản phẩm** (theo trang pricing, đọc 2026-10), mà router gửi câu hỏi và vài lượt lịch sử của người dùng thật; gói trả phí thì không. Trang rate-limits của Google không công bố RPM free tier ("xem trong AI Studio"): `ROUTER_RPM=15` là số LiteLLM từng ghi, hãy đối chiếu AI Studio.
 - **Hạn mức Gemini miễn phí đo thật 2026-10-24** (lỗi `RESOURCE_EXHAUSTED`, router rơi về RAG với câu hỏi gốc nên câu hỏi nối tiếp mất ngữ cảnh): `gemini-3.5-flash-lite` 500 yêu cầu/**ngày**; `gemini-3.5-flash` 20 yêu cầu/ngày và 5 yêu cầu/phút (nhỏ hơn `ROUTER_RPM`=15, đặt `ROUTER_RPM=5` nếu dùng); `gemini-2.5-*` không còn cấp cho tài khoản mới. Hạn mức tính theo project + model và reset lúc nửa đêm giờ Thái Bình Dương (khoảng 14h giờ VN). Mỗi câu hỏi tốn một yêu cầu, test `live` ăn vào cùng hạn mức với người dùng thật. Thoát: bật billing cho project, dùng key của project khác, hoặc chờ reset.
 - **Câu hỏi trỏ vào mục của câu trả lời trước ("giải thích rõ điều 2").** Hai nguyên nhân từng làm nó hiểu thành Điều 2 của mọi văn bản: (1) lịch sử bị cắt 300 ký tự cho router và 600 cho mô hình trả lời nên mục 2, 3 của câu trả lời dài nằm ngoài tầm nhìn (nay cả hai 1500); (2) không có quy tắc phân biệt "điều N" là mục trong danh sách hay Điều N của một văn bản (nay có ở `ROUTER_PROMPT` quy tắc 7, kèm hai ví dụ, và ở quy tắc 4 của prompt trả lời trong `guard._SECURITY_RULES`). Câu có nêu tên văn bản ("Điều 19 của Quy chế đào tạo") vẫn là tham chiếu Điều. `ROUTER_PROMPT_VERSION` = 2. Chưa đo lại chất lượng router sau thay đổi này vì hết hạn mức.
-- **Gọi Gemini bằng `httpx`, không qua LiteLLM.** `router_llm._complete` POST `generateContent` (`systemInstruction`, `responseMimeType=application/json`, `responseJsonSchema` = schema pydantic của `RouteDecision`, `thinkingConfig.thinkingLevel` = `ROUTER_REASONING_EFFORT`, `none` đổi thành `minimal`). Timeout tổng mỗi lần do `asyncio.timeout` lo (httpx đặt `timeout=None`). Thử lại `ROUTER_MAX_RETRIES` lần khi timeout / mất kết nối / 5xx; 429 và 4xx khác lỗi ngay (thử lại 429 ngay lập tức vô ích, `ROUTER_RPM` đã chặn phía ta). Mỗi lần route mở một `AsyncClient` mới (thêm một lần bắt tay TLS, ~100–200 ms): đổi sang client dùng chung nếu đo thấy đáng kể (cần gắn với event loop, vì live test gọi `asyncio.run` nhiều lần). Không còn model dự phòng (`ROUTER_FALLBACK_MODEL` của LiteLLM chưa từng được khai báo). Env `GEMINI_MODEL` → hằng số `ROUTER_MODEL`, thiếu thì mọi request đi thẳng vào RAG.
-- **`session_id` là bí mật mang theo người dùng (bearer) nếu không có danh tính tin cậy.** Gateway gắn `X-User-Id` sau khi xác thực JWT (`JwtAuthFilter`; đã đọc code, chưa kiểm bằng request thật) và ai-service dùng nó làm khóa `user:session`. Nhưng cổng `8001` của ai-service được compose mở ra máy host: gọi thẳng vào đó thì client tự đặt được `X-User-Id`. FE hiện **chưa** gửi lại `session_id` nên mỗi câu hỏi là một session mới cho đến khi FE lưu và gửi lại giá trị server trả về.
+- **Gọi Gemini bằng `httpx`, không qua LiteLLM.** `router_llm._complete` POST `generateContent` (`systemInstruction`, `responseMimeType=application/json`, `responseJsonSchema` = schema pydantic của `RouteDecision`, `thinkingConfig.thinkingLevel` = `ROUTER_REASONING_EFFORT`, `none` đổi thành `minimal`). Timeout tổng mỗi lần do `asyncio.timeout` lo (httpx đặt `timeout=None`). Thử lại `ROUTER_MAX_RETRIES` lần khi timeout / mất kết nối / 5xx; 429 và 4xx khác lỗi ngay. Dùng chung **một `AsyncClient` theo event loop** (`_get_http_client()` với `max_keepalive_connections=8, max_connections=16`, đóng trong lifespan shutdown; test monkeypatch `httpx.AsyncClient` thì tạo client tạm và đóng ngay). Env `GEMINI_MODEL` → hằng số `ROUTER_MODEL`, thiếu thì mọi request đi thẳng vào RAG.
+- **`session_id` là bí mật mang theo người dùng (bearer) nếu không có danh tính tin cậy.** Gateway gắn `X-User-Id` sau khi xác thực JWT (`JwtAuthFilter`) và ai-service dùng nó làm khóa `user:session`. Cổng `8001` của `ai-service` trong `docker-compose.yml` đã bind `127.0.0.1:8001:8000` để chặn gọi trực tiếp từ ngoài host giả mạo `X-User-Id`. FE (`ChatContext.tsx`) đã lưu và gửi lại `session_id` theo từng cuộc hội thoại.
 - **Session trong RAM mất khi restart**, mỗi worker một kho riêng (Dockerfile chạy 1 worker nên ổn). `SESSION_STORE=sqlite` cần sửa `docker-compose.yml` gốc (chưa sửa): thêm cho `ai-service` `volumes: - session_data:/data/sessions`, khai báo `session_data:` ở cuối file, đặt `SESSION_DB_URI=sqlite+aiosqlite:////data/sessions/sessions.db`; thư mục `/data/sessions` phải ghi được bởi user `app` (Dockerfile cần `mkdir`/`chown` như `/data/groq_cache`). Session **không** lưu vĩnh viễn: hết hạn `SESSION_TTL_S`, bị LRU loại khi vượt `SESSION_MAX_SESSIONS` (xóa luôn dòng trong DB) hoặc `reset=true` đều xóa; chỉ giữ `SESSION_MAX_TURNS` lượt gần nhất.
 - **Lock session và stream.** Lock giữ từ lúc mở session đến hết stream; nhả ở `finally` của generator và bằng `BackgroundTask` của response (client ngắt sớm). Đường mới nào giữ session phải nhả trên mọi nhánh lỗi.
 - **LlamaIndex Memory**: hạn mức token đếm bằng `tokenizer_fn` của ta (2 ký tự/token) chứ không phải tiktoken (tránh tải từ vựng qua mạng); Memory luôn giữ ít nhất một lượt gần nhất kể cả khi vượt hạn mức. Cắt theo số lượt/token khi đưa vào prompt do `session._window` làm.
@@ -248,7 +255,5 @@ ai-service/
 
 ## 10. Tài liệu/code đã lỗi thời (đừng tin)
 
-- [STRUCTURE.md](STRUCTURE.md): nhắc `scripts/export_paragraphs.py`, `scripts/index_qdrant.py`, `data/docs/`, `docker-compose.yml` riêng của ai-service. Các file này **không còn**; việc lập chỉ mục giờ qua RabbitMQ/`/embed`.
-- Docstring ở đầu [app/api.py](app/api.py) ghi `uvicorn api:app`; lệnh đúng là `uvicorn app.api:app`. Mục "Chạy local" của [API.md](API.md) cũng còn nhắc `index_qdrant.py`, `uvicorn api:app` và CORS `*`.
-- Script `index_qdrant.py` (đã xóa cùng `PARAGRAPHS_PATH` và `pymupdf`) từng tạo collection bằng cách chép cấu hình HNSW từ collection cũ `paragraphs`; nó đã bị xóa, nơi tạo collection duy nhất hiện nay là `qdrant_setup.create_collection()` (dùng `HNSW_M`/`HNSW_EF_CONSTRUCT` trong config).
-- `.env` đang chứa API key Groq thật; nên đổi key và đảm bảo file này không bị commit.
+- `STRUCTURE.md` (lỗi thời) đã được xóa; các file cũ như `index_qdrant.py`, `export_paragraphs.py`, `docker-compose.yml` riêng đã không còn.
+- Đảm bảo `.env` (chứa secret thật như Groq/Gemini/ElevenLabs/token) **không bao giờ** bị commit hoặc copy vào image (đã chặn ở `.gitignore` và `.dockerignore`).

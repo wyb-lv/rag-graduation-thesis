@@ -15,6 +15,7 @@ import logging
 import os
 import threading
 import time
+from functools import partial
 from typing import Optional
 
 import httpx
@@ -38,14 +39,12 @@ RETRY_DELAY = 5  # giây
 def _fetch_document_text(document_id: int) -> Optional[str]:
     """Gọi file-service GET /api/documents/{id}/text để lấy văn bản đã OCR."""
     url = f"{FILE_SERVICE_URL}/api/documents/{document_id}/text"
-    try:
-        resp = httpx.get(url, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
-        return data.get("text")
-    except Exception as e:
-        log.error("Lỗi khi lấy văn bản tài liệu %d từ file-service: %s", document_id, e)
+    resp = httpx.get(url, timeout=30)
+    if resp.status_code == 404:
+        log.info("Tài liệu %d không còn tồn tại (404), bỏ qua job embed.", document_id)
         return None
+    resp.raise_for_status()
+    return resp.json().get("text")
 
 
 def _process_job(body: dict):
@@ -87,6 +86,28 @@ def _process_job(body: dict):
     )
 
 
+def _work(connection, channel, delivery_tag, body_bytes):
+    """Chạy trong worker thread riêng để thread pika vẫn trả lời AMQP heartbeat khi embed lâu."""
+    try:
+        body = json.loads(body_bytes)
+    except (ValueError, TypeError):
+        log.error("Embed: bỏ message JSON không hợp lệ")
+        verdict = partial(channel.basic_ack, delivery_tag=delivery_tag)
+    else:
+        try:
+            log.info("Nhận embed job: %s", {**body, "keepIds": len(body["keepIds"])} if body.get("keepIds") else body)
+            _process_job(body)
+            verdict = partial(channel.basic_ack, delivery_tag=delivery_tag)
+        except Exception as e:
+            log.error("Lỗi xử lý embed job: %s. Trả job về hàng đợi sau %ds...", e, RETRY_DELAY, exc_info=True)
+            time.sleep(RETRY_DELAY)
+            verdict = partial(channel.basic_nack, delivery_tag=delivery_tag, requeue=True)
+    try:
+        connection.add_callback_threadsafe(verdict)
+    except Exception as e:
+        log.error("Embed: không gửi được ack/nack (%s)", type(e).__name__)
+
+
 def _run_consumer():
     """Vòng lặp consumer với reconnect tự động."""
     try:
@@ -96,6 +117,7 @@ def _run_consumer():
         return
 
     while True:
+        connection = None
         try:
             log.info("RabbitMQ embed consumer: đang kết nối đến %s...", RABBITMQ_URL)
             params = pika.URLParameters(RABBITMQ_URL)
@@ -127,15 +149,12 @@ def _run_consumer():
             log.info("RabbitMQ embed consumer sẵn sàng, đang lắng nghe queue '%s'.", EMBED_QUEUE)
 
             def on_message(ch, method, properties, body_bytes):
-                try:
-                    body = json.loads(body_bytes)
-                    log.info("Nhận embed job: %s", {**body, "keepIds": len(body["keepIds"])} if body.get("keepIds") else body)
-                    _process_job(body)
-                    ch.basic_ack(delivery_tag=method.delivery_tag)
-                except Exception as e:
-                    log.error("Lỗi xử lý embed job: %s", e, exc_info=True)
-                    # nack + requeue=False → vào dead-letter queue sau MAX_RETRIES
-                    ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+                threading.Thread(
+                    target=_work,
+                    args=(connection, ch, method.delivery_tag, body_bytes),
+                    name="embed-job",
+                    daemon=True,
+                ).start()
 
             channel.basic_consume(queue=EMBED_QUEUE, on_message_callback=on_message)
             channel.start_consuming()
@@ -143,6 +162,12 @@ def _run_consumer():
         except Exception as e:
             log.error("RabbitMQ embed consumer lỗi: %s. Thử lại sau %ds...", e, RETRY_DELAY)
             time.sleep(RETRY_DELAY)
+        finally:
+            if connection is not None and getattr(connection, "is_open", False):
+                try:
+                    connection.close()
+                except Exception:
+                    pass
 
 
 def start_consumer():

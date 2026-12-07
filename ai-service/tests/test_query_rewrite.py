@@ -224,3 +224,12 @@ def test_a_sentence_without_sparse_tokens_still_contributes_its_dense_list(stub)
     qm.retrieve("a", alt_question="b")
     [(_, kwargs)] = stub.qdrant.calls
     assert [p.using for p in kwargs["prefetch"]] == ["dense", "dense"]
+
+
+def test_build_filter_ignores_blank_doc_types():
+    from datetime import date, datetime
+
+    flt = qm.build_filter(reference_date=date(2026, 1, 31), loai_van_ban=["", None])
+    # Khong tao condition loai_van_ban khi danh sach rong / toan chuoi rong
+    assert len(flt.must) == 2
+    assert flt.must[0].should[1].range.lte == datetime(2026, 1, 31)

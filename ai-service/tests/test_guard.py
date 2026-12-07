@@ -137,11 +137,22 @@ def test_check_output_catches_a_system_prompt_fragment_but_not_the_quoted_refusa
 
 def test_check_output_catches_secrets(monkeypatch):
     assert not guard.check_output("key: gsk_" + "a1B2c3D4" * 5)
+    assert not guard.check_output("gemini: AIza" + "SyAbCdEfGhIjKlMnOpQrStUvWx" )
+    assert not guard.check_output("el: sk_" + "a1b2c3d4e5f6g7h8i9j0k1l2")
     assert not guard.check_output("GROQ_API_KEY=abc123\nQDRANT_URL=http://q")
+    assert not guard.check_output("GEMINI_API_KEY=secret1\nELEVENLABS_API_KEY=secret2")
+    assert not guard.check_output("INTERNAL_TOKEN=tok123\nMONGODB_URI=mongodb://u:p@m")
     assert not guard.check_output("api_key = 'xyz'")
     assert not guard.check_output("amqp://user:p4ss@rabbit:5672/")
+    assert not guard.check_output("mongodb+srv://user:p4ss@cluster.mongodb.net/")
     monkeypatch.setattr(cfg, "GROQ_API_KEY", "my-very-secret-value")
+    monkeypatch.setattr(cfg, "GEMINI_API_KEY", "my-gemini-secret-val")
+    monkeypatch.setattr(cfg, "ELEVENLABS_API_KEY", "my-eleven-secret-val")
+    monkeypatch.setattr(cfg, "INTERNAL_TOKEN", "my-internal-tok-val")
     assert not guard.check_output("giá trị là my-very-secret-value đó")
+    assert not guard.check_output("lộ my-gemini-secret-val")
+    assert not guard.check_output("lộ my-eleven-secret-val")
+    assert not guard.check_output("lộ my-internal-tok-val")
     assert guard.check_output("Điều 5 nói về khóa học và tên biến API_KEY không xuất hiện ở đây")
 
 

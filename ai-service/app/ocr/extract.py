@@ -72,6 +72,8 @@ def _chars(text):
 
 def _image_cover(page):
     area = page.rect.width * page.rect.height
+    if area <= 0:
+        return 0.0
     return min(1.0, sum((b[2] - b[0]) * (b[3] - b[1]) for b in (i["bbox"] for i in page.get_image_info())) / area)
 
 

@@ -65,3 +65,19 @@ def test_old_server_without_pruned_result_leaves_the_text_untouched(monkeypatch)
     monkeypatch.setattr(paddle_vl.httpx, "post", lambda *a, **k: httpx.Response(
         200, json={"result": {"layoutParsingResults": [{"markdown": {"text": "A\n\n4"}}]}}))
     assert paddle_vl.parse(b"%PDF", pdf=True) == ["A\n\n4"]
+
+
+def test_html_table_rows_handles_malformed_and_huge_spans():
+    from app.ocr import markdown
+
+    rows = markdown.html_table_rows('<table><tr><td colspan="all" rowspan="999999">Học phần</td><td>TC</td></tr></table>')
+    assert rows[0] == ["Học phần", "TC"]
+    assert len(rows) <= 101
+
+
+def test_image_cover_handles_zero_area_page():
+    from types import SimpleNamespace
+    from app.ocr import extract
+
+    zero_page = SimpleNamespace(rect=SimpleNamespace(width=0.0, height=500.0), get_image_info=lambda: [])
+    assert extract._image_cover(zero_page) == 0.0

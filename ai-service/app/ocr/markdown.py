@@ -19,6 +19,13 @@ def md_table(rows):
     return "\n".join(lines)
 
 
+def _span(raw) -> int:
+    try:
+        return max(1, min(100, int(raw or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
 class _HtmlTable(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -29,7 +36,7 @@ class _HtmlTable(HTMLParser):
         if tag == "tr":
             self._row = []
         elif tag in ("td", "th"):
-            self._cell = {"text": [], "rs": int(a.get("rowspan") or 1), "cs": int(a.get("colspan") or 1)}
+            self._cell = {"text": [], "rs": _span(a.get("rowspan")), "cs": _span(a.get("colspan"))}
         elif tag == "br" and self._cell is not None:
             self._cell["text"].append(" ")
 

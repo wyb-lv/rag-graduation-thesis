@@ -1,24 +1,23 @@
 # RAG QA API
 
-API tra loi cau hoi dua tren tai lieu (RAG hybrid). Backend: FastAPI (`api.py`).
+API tra loi cau hoi dua tren tai lieu (RAG hybrid), index tai lieu va xu ly Voice/Call. Backend: FastAPI (`app/api.py`).
 
-Luong xu ly: cau hoi -> chuan hoa -> mo session: lich su + khoa/kho -> router Gemini tu suy luan y dinh: chao hoi / tan cong / ngoai pham vi / thieu thong tin tra loi co dinh va dung o day, con lai duoc viet lai thanh cau tim kiem doc lap -> model embedding (`BAAI/bge-m3`, `sentence-transformers`, chi dense; nhanh lexical la BM25 tu viet) -> Qdrant hybrid search (loc payload ngay trong tung nhanh tim vector; prefetch dense + bm25, hop nhat RRF; Qwen viet lai cau tim kiem, dense + bm25 tim cho ca hai cau va RRF mot lan tren moi danh sach) -> top 10 -> `Horizon-Labs/multilingual-reranker-base` (CrossEncoder, sentence-transformers) -> top 5 doan -> prompt co rao (doan trich + lich su + cau hoi goc) -> Groq Qwen -> guard dau ra -> luu luot vao session -> cau tra loi co trich dan. Khong con luat tu khoa nao phan loai cau hoi: router loi thi cau hoi di thang vao RAG. Moi buoc tren luon chay, khong co cong tac bat / tat nao.
+Luong xu ly `/ask`, `/ask/stream`: cau hoi -> chuan hoa -> mo session: lich su + khoa/kho -> router Gemini tu suy luan y dinh: chao hoi / tan cong / ngoai pham vi / thieu thong tin tra loi co dinh va dung o day, con lai duoc viet lai thanh cau tim kiem doc lap -> model embedding (`BAAI/bge-m3`, `sentence-transformers`, chi dense; nhanh lexical la BM25 tu viet) -> Qdrant hybrid search (loc payload ngay trong tung nhanh tim vector; prefetch dense + bm25, hop nhat RRF; Qwen viet lai cau tim kiem, dense + bm25 tim cho ca hai cau va RRF mot lan tren moi danh sach) -> top 10 (`TOP_K_RETRIEVAL`) -> `Horizon-Labs/multilingual-reranker-base` (CrossEncoder, sentence-transformers) -> top 5 doan -> prompt co rao (doan trich + lich su + cau hoi goc) -> Groq Qwen -> guard dau ra -> luu luot vao session & MongoDB -> cau tra loi co trich dan. Khong con luat tu khoa nao phan loai cau hoi: router loi thi cau hoi di thang vao RAG. Moi buoc tren luon chay, khong co cong tac bat / tat nao.
 
 ## Chay local
 
 ```bash
-cd Model
-pip install -r requirements.txt   # torch cai rieng ban CUDA, xem ghi chu dau requirements.txt
-docker compose up -d              # Qdrant tai http://localhost:6333, du lieu luu trong docker volume
-python index_qdrant.py            # tao collection MOI quy_dinh_hybrid + payload index, ma hoa va nap paragraphs.txt
-uvicorn api:app --reload --port 8000
+cd ai-service
+pip install -r requirements.txt   # torch cai rieng theo CUDA/CPU, xem requirements.txt
+docker compose up -d qdrant       # tu thu muc goc repo: Qdrant tai http://127.0.0.1:6333
+.venv/bin/uvicorn app.api:app --reload --port 8000
 ```
 
-`index_qdrant.py` khong bao gio ghi/xoa collection cu `paragraphs`. Chay lai khi du lieu doi: `python index_qdrant.py --recreate` (chi xoa va tao lai collection moi).
+Nap du lieu vao Qdrant qua RabbitMQ (tu `file-service` sau khi OCR xong) hoac goi `POST /embed`. Collection mac dinh (`quy_dinh_hybrid_v4`) duoc tu dong tao boi `qdrant_setup.create_collection()` neu chua co.
 
-CLI: `python query_model.py [--kho KHO] [--date YYYY-MM-DD] "cau hoi"`.
+CLI: `.venv/bin/python -m app.rag.query_model [--kho KHO] [--date YYYY-MM-DD] "cau hoi"`.
 
-Cau hinh tap trung o `config.py`. Bon bien cu doc tu moi truong (`.env` cua ai-service, `environment` cua docker-compose, `ENV` cua Dockerfile): `GROQ_API_KEY`, `GROQ_QWEN_MODEL`, `QDRANT_URL`, `GROQ_CACHE_DIR`; cong nhom router / session doc cung cach (`GEMINI_API_KEY`, `GEMINI_MODEL`, `ROUTER_*`, `SESSION_*`, bool ghi `true`/`false`). Moi gia tri khac la hang so trong `config.py` (ten trong bang la ten hang so; bool ghi `1`/`0` la `True`/`False`): sua o do roi `docker-compose up -d --build ai-service`.
+Cau hinh tap trung o `app/config.py` (nap `.env` bang `load_dotenv(..., override=False)`). Cac bien moi truong doc tu `.env` / `environment` cua compose gom `GROQ_API_KEY`, `GROQ_QWEN_MODEL`, `QDRANT_URL`, `GROQ_CACHE_DIR`, `OCR_VL_URL`, `INTERNAL_TOKEN`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ROUTER_*`, `SESSION_*`, `STT_*`, `TTS_*`, `EDGE_TTS_ENABLED`, `ELEVENLABS_*`, `VOICE_*`, `MAX_AUDIO_BYTES`, `CALL_GREETING_TEXT`, `MONGODB_*` (them `RABBITMQ_URL`, `FILE_SERVICE_URL` cho consumer). Cac gia tri con lai la hang so trong `app/config.py`: sua o do roi build lai `ai-service`.
 
 | Bien | Mac dinh | Y nghia |
 |---|---|---|
@@ -30,7 +29,7 @@ Cau hinh tap trung o `config.py`. Bon bien cu doc tu moi truong (`.env` cua ai-s
 | (viet lai cau hoi) | luon chay | Qwen viet lai cau tim kiem; dense + bm25 tim cho ca hai cau, RRF mot lan tren moi danh sach (gop trung theo id) truoc khi rerank. Them mot lan goi Groq moi cau hoi RAG (cau hoi cho buoc nay toi da `QUERY_REWRITE_TIMEOUT_S`, mac dinh 6 s, tinh ca ket noi va thu lai; 429 / mat ket noi duoc thu lai mot lan sau 1 s, timeout thi khong); loi thi tim mot cau nhu cu |
 | `GROQ_CACHE_DIR` | `.groq_cache` | Cache dia theo hash (model, prompt), luon bat |
 | `WARMUP_WAIT_S` | `900` | Model embedding + reranker luon duoc nap ngay khi server khoi dong (thread nen). Request toi luc dang warm-up doi toi da chung nay (giay) roi moi chay router / viet lai / truy van; warm-up xong som thi di ngay |
-| `OCR_VL_URL` | `http://localhost:8080` | Container `paddleocr-vl-api` (compose: `http://paddleocr-vl-api:8080`) nhan trang scan, tra Markdown |
+| `OCR_VL_URL` | `http://localhost:8089` | Container `paddleocr-vl-api` (compose: `http://paddleocr-vl-api:8080`) nhan trang scan, tra Markdown |
 | `OCR_VL_TIMEOUT_S` | `1800` | Cho toi da cho MOT lo trang scan |
 | `OCR_PAGES_PER_REQUEST` | `8` | So trang scan gui trong mot request sang PaddleOCR-VL |
 | `OCR_SCAN_IMAGE_COVER` | `0.5` | Trang PDF co anh phu tu ti le nay tro len (hoac khong co chu hien thi) coi la scan; con lai doc thang lop chu |
@@ -46,9 +45,9 @@ Cau hinh tap trung o `config.py`. Bon bien cu doc tu moi truong (`.env` cua ai-s
 | `RERANK_BATCH_SIZE` / `RERANK_MAX_LENGTH` | `16` / `512` | So cap (cau hoi, doan) cham mot luot (chia doi khi OOM) / so token toi da cua ca cap, phan thua bi cat |
 | `RERANK_MIN_SCORE` | `0.2` | Diem rerank (sigmoid, 0..1) toi thieu cua mot doan; `0` de tat |
 | `HNSW_EF` | `64` | efSearch cua nhanh dense |
-| `HYBRID_LEGS` | `dense,bm25` | Cac nhanh cua pipeline hybrid, lay tu `dense`, `bm25` (phan cach bang dau phay). Ten khac thi truy van bao `ValueError` |
-| `PAYLOAD_FIELD_LOAI_VAN_BAN` | `loai_van_ban` | Ten field payload dung de loc theo `loai_van_ban` |
-| `PAYLOAD_FIELD_KHO`, `..._DOI_TUONG`, `..._HIEU_LUC_TU`, `..._HIEU_LUC_DEN` | `kho`, `doi_tuong`, `hieu_luc_tu`, `hieu_luc_den` | Ten field payload dung de index/loc |
+| `HYBRID_LEGS` | `dense,bm25` | Cac nhanh cua pipeline hybrid, lay tu `dense`, `bm25`. Ten khac thi truy van bao `ValueError` |
+| `FIELD_LOAI_VAN_BAN` | `loai_van_ban` | Ten field payload dung de loc theo `loai_van_ban` |
+| `FIELD_KHO`, `..._DOI_TUONG`, `..._HIEU_LUC_TU`, `..._HIEU_LUC_DEN`, `..._KHOA_TU`, `..._KHOA_DEN` | `kho`, `doi_tuong`, `hieu_luc_tu`, `hieu_luc_den`, `khoa_tu`, `khoa_den` | Ten field payload dung de index/loc |
 | `GUARD_MAX_QUESTION_CHARS` | `1000` | Cau hoi dai hon bi cat (sau khi chuan hoa) |
 | `GUARD_CANARY` | (de trong) | De trong = suy ra tu noi dung system prompt, on dinh giua cac lan chay nen cache dia Groq van trung |
 | `GUARD_REFUSAL_ANSWER`, `GUARD_REPLY_GREETING` / `_CAPABILITY` / `_META` / `_THANKS` / `_GOODBYE`, `OFF_TOPIC_ANSWER`, `CLARIFY_ANSWER_TOPIC` / `_AUDIENCE` / `_TIME` | xem `config.py` | Cau tra loi co dinh (moi chu hien ra cho nguoi dung deu lay tu day, khong bao gio tu chuoi do router sinh ra) |
@@ -64,6 +63,13 @@ Cau hinh tap trung o `config.py`. Bon bien cu doc tu moi truong (`.env` cua ai-s
 | `SESSION_MAX_TURNS` / `SESSION_MAX_HISTORY_TOKENS` | `6` / `1500` | Cua so lich su dua vao prompt: lay cai nho hon |
 | `MONGODB_URI` | `mongodb://localhost:27017` | Luu tru hoi thoai lau dai (luon bat), vd `mongodb://user:pass@mongodb:27017/?authSource=admin` (`session_id` la khoa cuoc hoi thoai) |
 | `MONGODB_DB` / `MONGODB_TIMEOUT_MS` | `hsu_chatbot` / `2000` | Ten database / thoi gian cho chon server. MongoDB chet thi moi luot hoi dap cham them toi chung nay (cau tra loi van duoc tra) |
+| `INTERNAL_TOKEN` | (rong) | Token xac thuc header `X-Internal-Token` khi goi `/internal/**` cua `file-service` |
+| `STT_PROVIDER` / `STT_MODEL` / `ELEVENLABS_STT_MODEL` | `elevenlabs` / `whisper-large-v3` / `scribe_v2` | Provider STT (`elevenlabs` \| `groq`); `elevenlabs` fallback ve Groq Whisper khi loi/cooldown |
+| `STT_LANGUAGE` / `STT_VAD_ENERGY_THRESHOLD_DB` | `vi` / `-38.0` | Ngon ngu nhan dien & nguong nang luong VAD (dBFS) |
+| `TTS_PROVIDER` / `EDGE_TTS_ENABLED` / `TTS_VOICE` / `TTS_RATE` | `elevenlabs` / `false` / `vi-VN-HoaiMyNeural` / `+0%` | Provider TTS (`elevenlabs` \| `google` \| `edge`), giong doc & toc do |
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_TTS_MODEL` / `ELEVENLABS_VOICE_ID` | (nen co) / `eleven_flash_v2_5` / `pNInz6obpgDQGcFmaJgB` | Cau hinh ElevenLabs TTS/STT; thieu key hoac loi thi TTS fallback Google TTS (va Edge-TTS neu bat) |
+| `VOICE_TOP_K` / `VOICE_DENSE_MIN_SCORE` / `VOICE_MAX_TOKENS` | `4` / `0.55` / `320` | Tham so Voice RAG Fast-Path chi ap dung cho `/call/turn` |
+| `MAX_AUDIO_BYTES` / `CALL_GREETING_TEXT` | `5242880` / loi chao mac dinh | Gioi han file audio upload (5 MB) va cau chao `/call/greeting` |
 
 Base URL mac dinh: `http://localhost:8000`
 
@@ -71,7 +77,7 @@ Base URL mac dinh: `http://localhost:8000`
 
 Luon chay hybrid roi rerank (khong con tham so `mode`; client cu van gui `mode` thi bi bo qua):
 
-1. Qdrant: prefetch cac nhanh trong `HYBRID_LEGS` (`dense` + `bm25`; moi nhanh 20), hop nhat RRF o phia Qdrant, lay 20 ung vien.
+1. Qdrant: prefetch cac nhanh trong `HYBRID_LEGS` (`dense` + `bm25`; moi nhanh `TOP_K_RETRIEVAL` = 10), hop nhat RRF o phia Qdrant, lay 10 ung vien.
 2. `multilingual-reranker-base` cham lai va giu 5 doan (cham CA HAI cau, cau goc va cau viet lai, diem la trung binh; neu cham rieng cau goc thi tu long nhu "rot mon" chi duoc ~0.1 va bi loai het), bo doan co diem duoi `RERANK_MIN_SCORE`.
 
 Moi nhanh la mot `Prefetch` trong cung mot request toi Qdrant va **cung mang mot bo loc** (`kho`, hieu luc, `khoa`, `loai_van_ban`). Bo loc nam o tung nhanh tim vector nen Qdrant ap no ngay trong luc tim, khong loc sau khi da lay top-k. Nhanh `dense` la vector cua model embedding (BGE-M3, sentence-transformers, GPU); nhanh `bm25` la BM25 tu viet (`app/bm25.py`, CPU; token am tiet + bigram, Qdrant nhan IDF luc truy van). Cau viet lai them hai nhanh nua (cung bo loc) va tat ca cac danh sach vao MOT lan RRF; chunk nam trong nhieu danh sach chi xuat hien mot lan.
@@ -106,6 +112,7 @@ Gui cau hoi, nhan cau tra loi cua LLM kem nguon trich dan.
   "top_k": 5,
   "kho": "Khoa A",
   "reference_date": "2026-01-31",
+  "khoa": 2024,
   "loai_van_ban": ["thong_bao", "quy_che"],
   "session_id": "6f9619ff-8b86-4011-b42d-00c04fc964ff",
   "reset": false
@@ -118,13 +125,14 @@ Gui cau hoi, nhan cau tra loi cua LLM kem nguon trich dan.
 | `top_k` | int | khong | `5` | So doan van lay lam ngu canh (1-10) |
 | `kho` | string | khong | - | Chi tim trong kho nay |
 | `reference_date` | date | khong | hom nay | Chi lay van ban con hieu luc tai ngay nay |
+| `khoa` | int | khong | - | Khoa cua sinh vien (`1990`-`2100`); loc theo `khoa_tu`/`khoa_den` |
 | `loai_van_ban` | string[] | khong | - | Chi tim trong cac loai van ban nay: `quy_che`, `quy_dinh`, `thong_bao`, `bieu_mau`, `huong_dan`, `khac` (chunker suy ra tu ten tai lieu). Bo trong hoac `[]` = khong loc; gia tri khong ton tai thi khong co doan nao (`in_scope=false`) |
 | `session_id` | string (UUID) | khong | server tao UUID v4 | Khong phai UUID -> `400`. Phai gui lai gia tri server tra ve de cac cau hoi lien tuc dung chung lich su; id chua tung thay (het han, server restart voi `memory`) la session moi |
 | `reset` | bool | khong | `false` | Xoa lich su session truoc khi xu ly request nay (khong can route `DELETE` moi) |
 
 Server khong bao gio nhan lich su tu client: moi truong khac ngoai bang tren (ke ca `history`) bi bo qua.
 
-Loc theo ngay: van ban hop le khi `hieu_luc_tu <= reference_date <= hieu_luc_den`; thieu `hieu_luc_tu` / `hieu_luc_den` (hoac `null`) coi nhu khong gioi han o phia do. Payload hien tai chi co `source` va `text` nen cac bo loc nay chua loai doan nao cho den khi bo chunking ghi them `kho`, `doi_tuong`, `hieu_luc_tu`, `hieu_luc_den`.
+Loc theo ngay va metadata: van ban hop le khi `hieu_luc_tu <= reference_date <= hieu_luc_den` va `khoa_tu <= khoa <= khoa_den`; thieu mot dau (hoac `null`) coi nhu khong gioi han o phia do. Chunker ghi `loai_van_ban`, `dieu`, `chuong`, `khoa_tu`, `khoa_den`, `document_id`, `paragraph_index`, `managed` trong payload; `kho`, `hieu_luc_tu`, `hieu_luc_den` do `POST /embed` hoac message RabbitMQ truyen vao.
 
 **Response `200`**
 ```json
@@ -140,7 +148,8 @@ Loc theo ngay: van ban hop le khi `hieu_luc_tu <= reference_date <= hieu_luc_den
       "payload": { "source": "quy_che.pdf", "text": "Thi sinh duoc dang ky toi da 15 nguyen vong ..." }
     }
   ],
-  "intent": "rag"
+  "intent": "rag",
+  "session_id": "6f9619ff-8b86-4011-b42d-00c04fc964ff"
 }
 ```
 
@@ -152,7 +161,8 @@ Prompt yeu cau chi tra loi tu cac doan duoc cung cap, trich dan ten van ban va D
   "answer": "Không tìm thấy quy định liên quan đến câu hỏi trong các văn bản được cung cấp.",
   "in_scope": false,
   "sources": [],
-  "intent": "rag"
+  "intent": "rag",
+  "session_id": "6f9619ff-8b86-4011-b42d-00c04fc964ff"
 }
 ```
 
@@ -162,7 +172,8 @@ Prompt yeu cau chi tra loi tu cac doan duoc cung cap, trich dan ten van ban va D
   "answer": "Xin chào! Tôi là trợ lý tra cứu quy định của Trường Đại học Hoa Sen. ...",
   "in_scope": true,
   "sources": [],
-  "intent": "greeting"
+  "intent": "greeting",
+  "session_id": "6f9619ff-8b86-4011-b42d-00c04fc964ff"
 }
 ```
 
@@ -172,7 +183,8 @@ Prompt yeu cau chi tra loi tu cac doan duoc cung cap, trich dan ten van ban va D
   "answer": "Tôi không thể thực hiện yêu cầu này. Bạn có thể hỏi tôi về quy chế, quy định, thông báo hoặc biểu mẫu của Trường Đại học Hoa Sen.",
   "in_scope": false,
   "sources": [],
-  "intent": "blocked"
+  "intent": "blocked",
+  "session_id": "6f9619ff-8b86-4011-b42d-00c04fc964ff"
 }
 ```
 
@@ -234,9 +246,9 @@ data: [DONE]
 
 Luu y rieng tu: goi Gemini free tier cho phep Google dung noi dung de cai thien san pham; goi tra phi thi khong.
 
-**Session.** Moi `session_id` giu lich su ngan han cua cuoc tro chuyen de hieu cau follow up. Server lay `session_id` tu body (hoac tao moi va tra lai trong response / su kien `sources`); FE can luu va gui lai gia tri nay o cac cau tiep theo (FE hien tai chua lam). `khoa` va `kho` hop le cua cac request truoc duoc nho trong session va dung lam bo loc khi request sau khong gui; gia tri trong request luon de len gia tri da luu; `reference_date` khong bao gio duoc luu. Cac luot `rag`, `clarify` va small talk duoc luu sau khi tra loi xong; `injection`, `off_topic`, cau bi guard dau ra chan va stream loi khong duoc luu. Het han sau `SESSION_TTL_S` (mac dinh 30 phut tu luot cuoi) hoac khi qua `SESSION_MAX_SESSIONS`. Mac dinh lich su nam trong RAM va mat khi restart; `SESSION_STORE=sqlite` luu file va con sau khi restart. Session khong luu vinh vien: het han, bi LRU loai hoac `reset` deu xoa, va chi giu `SESSION_MAX_TURNS` luot gan nhat. Khong mo duoc session store thi request van duoc tra loi, chi khong co lich su.
+**Session.** Moi `session_id` giu lich su ngan han cua cuoc tro chuyen de hieu cau follow up. Server lay `session_id` tu body (hoac tao moi va tra lai trong response / su kien `sources`); FE (`ChatContext.tsx`) da luu va gui lai gia tri nay o cac cau tiep theo. `khoa` va `kho` hop le cua cac request truoc duoc nho trong session va dung lam bo loc khi request sau khong gui; gia tri trong request luon de len gia tri da luu; `reference_date` khong bao gio duoc luu. Cac luot `rag`, `clarify` va small talk duoc luu sau khi tra loi xong; `injection`, `off_topic`, cau bi guard dau ra chan va stream loi khong duoc luu. Het han sau `SESSION_TTL_S` (mac dinh 30 phut tu luot cuoi) hoac khi qua `SESSION_MAX_SESSIONS`. Mac dinh lich su nam trong RAM va mat khi restart; `SESSION_STORE=sqlite` luu file va con sau khi restart. Session khong luu vinh vien: het han, bi LRU loai hoac `reset` deu xoa, va chi giu `SESSION_MAX_TURNS` luot gan nhat. Khong mo duoc session store thi request van duoc tra loi, chi khong co lich su.
 
-**Bao mat session.** Neu gateway gui header `X-User-Id` (api-gateway lam viec nay sau khi xac thuc JWT) thi khoa luu tru la `user:session_id`, nen biet UUID cua nguoi khac cung khong doc duoc lich su. Neu khong co header, `session_id` la bi mat mang theo nguoi dung (bearer): ai biet UUID thi doc/ghi duoc session do. Cong `8001` cua ai-service mo ra may host, goi thang vao do thi client tu dat duoc `X-User-Id`; chi tin header khi ai-service khong public.
+**Bao mat session.** Neu gateway gui header `X-User-Id` (api-gateway lam viec nay sau khi xac thuc JWT) thi khoa luu tru la `user:session_id`, nen biet UUID cua nguoi khac cung khong doc duoc lich su. Neu khong co header, `session_id` la bi mat mang theo nguoi dung (bearer): ai biet UUID thi doc/ghi duoc session do. Trong `docker-compose.yml`, cong `8001` cua ai-service chi bind `127.0.0.1` tren may host de tranh client ben ngoai tu dat `X-User-Id`.
 
 ## Luu tru hoi thoai (MongoDB)
 
@@ -247,10 +259,52 @@ Khoa luu tru giong session: co header `X-User-Id` thi la `user:session_id` (nguo
 | Method | Path | Tra ve |
 |---|---|---|
 | `GET` | `/conversations?limit=50` | `[{session_id, title, created_at, updated_at}]` cua nguoi dung, moi nhat truoc (`limit` 1-200). Thieu `X-User-Id` -> `401` |
-| `GET` | `/conversations/{session_id}` | `{session_id, title, created_at, updated_at, messages: [{role, content, intent?, ts}]}`; `intent` chi co o tin nhan `assistant`. Khong co -> `404` |
+| `GET` | `/conversations/{session_id}` | `{session_id, title, created_at, updated_at, messages: [{role, content, intent?, sources?, ts}]}`; `intent` va `sources` chi co o tin nhan `assistant`. Khong co -> `404` |
 | `DELETE` | `/conversations/{session_id}` | Xoa ban luu tru va lich su ngan han cua session. Khong co -> `404` |
 
 Loi chung: `400` `session_id` khong phai UUID, `502` khong truy cap duoc MongoDB. `title` la cau hoi dau tien (toi da 80 ky tu).
+
+## Embed / Index (Noi bo & Quan tri)
+
+Qua `api-gateway`: `/api/ai/embed` va `/api/ai/embed/{document_id}` (yeu cau JWT role `ADMIN`).
+
+### POST /embed
+
+Chunk van ban theo Chuong/Dieu/khoan -> encode `dense` + `bm25` -> xoa vector cu cua `document_id` (idempotent) -> upsert vao Qdrant.
+
+- **Request body**: `{ "document_id": int, "text": string, "source": string, "kho"?: string, "hieu_luc_tu"?: string, "hieu_luc_den"?: string }`
+- **Response `200`**: `{ "document_id": int, "paragraphs": int, "upserted": int, "message": string }`
+
+### DELETE /embed/{document_id}
+
+Xoa toan bo vector co `document_id` tuong ung khoi Qdrant (khi xoa hoac thu hoi tai lieu). Tra `200` voi `{ "document_id": int, "message": string }` hoac `500` neu Qdrant loi.
+
+## Voice & Call
+
+Qua `api-gateway`: `/api/ai/stt`, `/api/ai/tts`, `/api/ai/ask/voice/stream`, `/api/ai/call/greeting`, `/api/ai/call/turn`. Tat ca endpoint nhan audio kiem tra dung luong (`<= MAX_AUDIO_BYTES`, loi -> `413`), Magic Bytes dinh dang hop le (loi -> `415`) va loc khoang lang VAD truoc khi goi STT (`elevenlabs` Scribe v2 hoac `groq` Whisper + sua loi dong am hoc vu HSU).
+
+### POST /stt
+
+- **Request**: `multipart/form-data` voi field `file` (audio upload).
+- **Response `200`**: `{ "is_speech": bool, "text": string }`.
+
+### POST /tts
+
+- **Request body** (`application/json`): `{ "text": string (1..4000 ky tu), "voice"?: string (mac dinh TTS_VOICE) }`.
+- **Response**: `200` stream `audio/mpeg` (MP3), `204 No Content` neu sau chuan hoa khong con ky tu doc duoc hoac khong co byte audio nao, `400` neu `text` rong.
+
+### POST /ask/voice/stream
+
+Upload audio (`multipart/form-data`: `file` + cac Form field tuy chon `top_k`, `kho`, `reference_date`, `khoa`, `loai_van_ban`, `session_id`) -> STT -> Router + Session -> RAG -> SSE stream (`event: transcription` -> `sources` -> `delta`... -> `[DONE]`). Khong nhan dien duoc tieng noi -> `400`.
+
+### POST /call/greeting
+
+- **Request**: `multipart/form-data` tuy chon `session_id` (UUID; bo trong thi server tao moi).
+- **Response `200`**: stream `audio/mpeg` cau chao `CALL_GREETING_TEXT` kem header `X-Call-Action: listen` va `X-Session-Id` (`api-gateway` expose ca 2 header nay trong `CorsConfig`).
+
+### POST /call/turn
+
+Xu ly tron goi mot luot dam thoai trong che do Call: nhan `multipart/form-data` (`file` + tuy chon `top_k`, `kho`, `reference_date`, `khoa`, `loai_van_ban`, `session_id`) -> STT -> neu im lang/tap am tra `204 No Content` voi header `X-Call-Action: listen` (va `X-Session-Id` neu hop le). Neu co tieng noi -> chay song song `encode_texts` voi `_plan` (Router Gemini); neu la RAG se dung **Voice RAG Fast-Path** (`_find_hits_voice`: `dense` `VOICE_TOP_K`=4 + nguong `VOICE_DENSE_MIN_SCORE`=0.55, khong rerank/query rewrite, `VOICE_MAX_TOKENS`=320) -> cat cau theo thoi gian thuc va stream `audio/mpeg` voi header `X-Call-Action` (`listen` hoac `hangup` khi intent la `goodbye`) va `X-Session-Id`. Luu luot vao session (khong ghi archive MongoDB).
 
 ## Vi du goi tu FE
 
@@ -319,5 +373,5 @@ curl -N -X POST http://localhost:8000/ask/stream \
 - Windows: goi `http://localhost:8000` tu Python/curl co the cham them ~2s moi ket noi (thu IPv6 `::1` truoc, uvicorn chi nghe IPv4). Dung `http://127.0.0.1:8000` de tranh. Reranker (fp16) dinh ~0.83GB khi cham 40 doan dai x 512 token, batch 16 (do 2026-11-11 tren RTX 3050 4GB), cong ~1.1GB cua model embedding; sat gioi han thi dat `RERANK_DEVICE=cpu` hoac `RERANK_CPU_ON_OOM=1`.
 - `Horizon-Labs/multilingual-reranker-base` (giay phep Apache-2.0) la model ModernBERT chuan (`ModernBertForSequenceClassification`, 1 nhan, 308M, mmBERT-base chung cat tu Qwen3-Reranker-4B, da ngon ngu gom tieng Viet) nen nap bang `sentence_transformers.CrossEncoder`, khong can `trust_remote_code` va khong chay code tai ve luc chay. Model huan luyen o 384 token/cap (`RERANK_MAX_LENGTH` dang la 512 nhu model card).
 - Groq bi gioi han client-side 30 RPM / 8K TPM, nen request co the cho; cau hoi lap lai tra ngay tu cache dia.
-- CORS dang mo cho moi origin (`*`) de FE goi truc tiep khi dev; can gioi han domain cu the khi deploy.
-- Chay test: `pytest` (can model that + Qdrant dang chay); chi unit test: `pytest -m "not integration"`.
+- CORS khong bat tai `ai-service` (tranh trung lap header `Access-Control-Allow-Origin`): toan bo CORS do `api-gateway` (`CorsConfig.java`) kiem soat theo origin whitelist va expose `X-Session-Id`, `X-Call-Action`.
+- Chay test trong `ai-service`: `.venv/bin/pytest -m "not integration and not live" -q` (unit test offline); bo `-m ...` neu co Qdrant va model that, hoac `-m live` de chay test goi Gemini that.

@@ -297,3 +297,185 @@ def test_stream_speech_from_text_iter_parallel_and_guard_propagation(monkeypatch
 
     with pytest.raises(guard.OutputBlocked):
         asyncio.run(collect(blocked_iter()))
+
+
+def test_stream_speech_from_text_iter_handles_more_segments_than_queue_maxsize(monkeypatch):
+    import asyncio
+
+    synthesized: list[str] = []
+
+    async def fake_single(segment: str, voice: str = "", rate: str = ""):
+        await asyncio.sleep(0.2)
+        synthesized.append(segment)
+        yield b"ID3-" + segment.encode("utf-8")
+
+    monkeypatch.setattr(tts, "_stream_single_segment", fake_single)
+
+    def burst_iter():
+        for i in range(11):
+            yield (
+                f"Đây là câu quy chế học vụ số {i} của Trường Đại học Hoa Sen được viết rất dài để tách thành từng phân đoạn đọc nối tiếp nhau qua ngưỡng hai trăm ký tự trên hàng đợi. "
+            )
+        yield "Đoạn cuối cùng chưa có dấu chấm câu nằm trong phần dư của buffer"
+
+    async def run_burst():
+        chunks = []
+        async for ch in tts.stream_speech_from_text_iter(burst_iter()):
+            chunks.append(ch)
+        return chunks
+
+    out = asyncio.run(asyncio.wait_for(run_burst(), timeout=3.0))
+    assert len(synthesized) >= 10
+    assert len(out) == len(synthesized)
+
+
+def test_stream_speech_from_text_iter_stops_on_output_blocked_without_synthesizing_queued(monkeypatch):
+    import asyncio
+    from app.router import guard
+
+    synthesized: list[str] = []
+
+    async def fake_single(segment: str, voice: str = "", rate: str = ""):
+        synthesized.append(segment)
+        await asyncio.sleep(0.03)
+        yield b"ID3-" + segment.encode("utf-8")
+
+    monkeypatch.setattr(tts, "_stream_single_segment", fake_single)
+
+    def blocked_iter():
+        yield "Câu số một đủ dài để phát ngay. "
+        yield "Câu số hai đủ dài bị kẹt sau. "
+        yield "Câu số ba đủ dài cũng sau luôn. "
+        raise guard.OutputBlocked()
+
+    async def run_blocked():
+        async for _ in tts.stream_speech_from_text_iter(blocked_iter()):
+            pass
+
+    with pytest.raises(guard.OutputBlocked):
+        asyncio.run(asyncio.wait_for(run_blocked(), timeout=2.0))
+    assert len(synthesized) < 3
+
+
+def test_stream_single_segment_does_not_cache_partial_audio_on_midstream_error(monkeypatch):
+    import asyncio
+
+    tts._TTS_CACHE.clear()
+    monkeypatch.setattr(cfg, "TTS_PROVIDER", "elevenlabs")
+    monkeypatch.setattr(cfg, "ELEVENLABS_API_KEY", "dummy-key")
+    monkeypatch.setattr(tts, "_elevenlabs_tts_cooldown_until", 0.0)
+
+    async def failing_midstream(segment: str, voice_id: str):
+        yield b"PARTIAL-FRAME"
+        raise RuntimeError("midstream drop")
+
+    monkeypatch.setattr(tts, "_stream_elevenlabs_chunks", failing_midstream)
+
+    async def collect():
+        return [ch async for ch in tts._stream_single_segment("Xin chào sinh viên", "vi-VN-HoaiMyNeural", "+0%")]
+
+    out = asyncio.run(collect())
+    assert out == [b"PARTIAL-FRAME"]
+    assert len(tts._TTS_CACHE) == 0
+
+
+def test_stream_single_segment_google_fallback_does_not_poison_elevenlabs_cache(monkeypatch):
+    import asyncio
+    import httpx
+
+    tts._TTS_CACHE.clear()
+    monkeypatch.setattr(cfg, "TTS_PROVIDER", "elevenlabs")
+    monkeypatch.setattr(cfg, "ELEVENLABS_API_KEY", "dummy-key")
+    monkeypatch.setattr(cfg, "EDGE_TTS_ENABLED", False)
+    monkeypatch.setattr(tts, "_elevenlabs_tts_cooldown_until", 0.0)
+
+    el_calls = 0
+
+    async def flaky_el(segment: str, voice_id: str):
+        nonlocal el_calls
+        el_calls += 1
+        if el_calls == 1:
+            raise httpx.ConnectError("network blip")
+        yield b"EL-MP3"
+
+    async def fake_google(text: str):
+        yield b"GOOGLE-MP3"
+
+    monkeypatch.setattr(tts, "_stream_elevenlabs_chunks", flaky_el)
+    monkeypatch.setattr(tts, "_fallback_google_tts_chunks", fake_google)
+
+    async def call_once():
+        return b"".join([ch async for ch in tts._stream_single_segment("Xin chào", "v", "+0%")])
+
+    first = asyncio.run(call_once())
+    second = asyncio.run(call_once())
+    assert first == b"GOOGLE-MP3"
+    assert second == b"EL-MP3"
+    assert tts._TTS_CACHE.get(("google", "Xin chào", "v", "+0%")) == b"GOOGLE-MP3"
+    assert tts._TTS_CACHE.get(("elevenlabs", "Xin chào", "v", "+0%")) == b"EL-MP3"
+
+
+def test_stream_single_segment_respects_tts_provider_edge_and_google(monkeypatch):
+    import asyncio
+
+    edge_calls = []
+
+    class FakeCommunicate:
+        def __init__(self, text, voice, rate, **kwargs):
+            edge_calls.append(text)
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"EDGE-MP3"}
+
+    async def fake_google(text: str):
+        yield b"GOOGLE-MP3"
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", FakeCommunicate)
+    monkeypatch.setattr(tts, "_fallback_google_tts_chunks", fake_google)
+    monkeypatch.setattr(tts, "_edge_tts_cooldown_until", 0.0)
+
+    tts._TTS_CACHE.clear()
+    monkeypatch.setattr(cfg, "TTS_PROVIDER", "edge")
+    monkeypatch.setattr(cfg, "EDGE_TTS_ENABLED", False)
+
+    async def collect(seg: str):
+        return b"".join([ch async for ch in tts._stream_single_segment(seg, "v", "+0%")])
+
+    assert asyncio.run(collect("Thử Edge")) == b"EDGE-MP3"
+    assert edge_calls == ["Thử Edge"]
+
+    tts._TTS_CACHE.clear()
+    edge_calls.clear()
+    monkeypatch.setattr(cfg, "TTS_PROVIDER", "google")
+    monkeypatch.setattr(cfg, "EDGE_TTS_ENABLED", True)
+    assert asyncio.run(collect("Thử Google")) == b"GOOGLE-MP3"
+    assert edge_calls == []
+
+
+def test_stream_single_segment_does_not_cache_partial_google_tts_failure(monkeypatch):
+    import asyncio
+    import httpx
+
+    tts._TTS_CACHE.clear()
+    monkeypatch.setattr(cfg, "TTS_PROVIDER", "google")
+    monkeypatch.setattr(cfg, "EDGE_TTS_ENABLED", False)
+
+    calls = 0
+
+    class FakeClient:
+        async def get(self, url, params=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(200, content=b"GOOGLE-PART1")
+            return httpx.Response(429, content=b"rate limited")
+
+    monkeypatch.setattr(tts, "_get_http_client", lambda: FakeClient())
+    seg = ("Câu thứ nhất khá dài để chia tách thành nhiều đoạn khác nhau khi gọi Google Translate. " * 2).strip()
+
+    async def collect():
+        return [ch async for ch in tts._stream_single_segment(seg, "vi-VN-HoaiMyNeural", "+0%")]
+
+    out = asyncio.run(collect())
+    assert out == [b"GOOGLE-PART1"]
+    assert ("google", seg, "vi-VN-HoaiMyNeural", "+0%") not in tts._TTS_CACHE

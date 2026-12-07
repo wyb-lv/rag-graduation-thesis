@@ -29,37 +29,19 @@ def _kind(e):
 
 
 def _chat(messages):
-    """Goi Groq, thu lai MOT lan sau 1s khi 429 / mat ket noi (loi nhanh nen re). Khong thu lai timeout (lan sau kha nang cung treo them mot
-    timeout nua) va loi khac (thieu cau hinh...). Khong dung `retries` cua chat(): backoff cua no theo Retry-After, co the cho rat lau."""
+    """Goi Groq, thu lai MOT lan sau 1s khi 429 / mat ket noi neu con du ngan sach thoi gian."""
     start = time.perf_counter()
     try:
         return groq_client.chat(messages, retries=0, timeout=cfg.QUERY_REWRITE_TIMEOUT_S)
     except groq_client.GroqError as e:
         if isinstance(e.__cause__, groq.APITimeoutError):
             raise
-        log.warning("query rewrite loi (%s) sau %.1fs: thu lai", _kind(e), time.perf_counter() - start)
-        time.sleep(1)
-        return groq_client.chat(messages, retries=0, timeout=cfg.QUERY_REWRITE_TIMEOUT_S)
-
-
-def _kind(e):
-    """Loai loi + loai nguyen nhan, khong bao gio ghi noi dung loi: GroqError<-RateLimitError = 429, <-APITimeoutError = timeout,
-    <-APIConnectionError = mat ket noi."""
-    return type(e).__name__ + (f"<-{type(e.__cause__).__name__}" if e.__cause__ else "")
-
-
-def _chat(messages):
-    """Goi Groq, thu lai MOT lan sau 1s khi 429 / mat ket noi (loi nhanh nen re). Khong thu lai timeout (lan sau kha nang cung treo them mot
-    timeout nua) va loi khac (thieu cau hinh...). Khong dung `retries` cua chat(): backoff cua no theo Retry-After, co the cho rat lau."""
-    start = time.perf_counter()
-    try:
-        return groq_client.chat(messages, retries=0, timeout=cfg.QUERY_REWRITE_TIMEOUT_S)
-    except groq_client.GroqError as e:
-        if isinstance(e.__cause__, groq.APITimeoutError):
+        remaining = cfg.QUERY_REWRITE_TIMEOUT_S - (time.perf_counter() - start)
+        if remaining <= 1.2:
             raise
         log.warning("query rewrite loi (%s) sau %.1fs: thu lai", _kind(e), time.perf_counter() - start)
         time.sleep(1)
-        return groq_client.chat(messages, retries=0, timeout=cfg.QUERY_REWRITE_TIMEOUT_S)
+        return groq_client.chat(messages, retries=0, timeout=max(0.5, remaining - 1))
 
 
 def rewrite(question):
@@ -69,9 +51,11 @@ def rewrite(question):
         {"role": "user", "content": f"<question>\n{guard.neutralize(question)}\n</question>"},
     ]
     start = time.perf_counter()
+    fut = _executor.submit(_chat, messages)
     try:
-        raw = _executor.submit(_chat, messages).result(timeout=cfg.QUERY_REWRITE_TIMEOUT_S)
+        raw = fut.result(timeout=cfg.QUERY_REWRITE_TIMEOUT_S)
     except Exception as e:  # GroqError, thieu GROQ_QWEN_MODEL / key, loi mang, het gio: chi ghi loai loi + nguyen nhan, khong ghi noi dung
+        fut.cancel()
         log.warning("query rewrite loi (%s) sau %.1fs: tim bang cau goc", _kind(e), time.perf_counter() - start)
         return None
     line = next((ln for ln in raw.splitlines() if ln.strip()), "")

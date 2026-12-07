@@ -18,3 +18,31 @@ def test_report_sends_the_internal_token_header(monkeypatch):
     assert seen["url"].endswith("/internal/documents/42/ocr")
     assert seen["headers"] == {"X-Internal-Token": "s3cret"}
     assert seen["json"]["status"] == "PROCESSING"
+
+
+def test_process_raises_when_failed_report_fails_with_5xx(monkeypatch):
+    import pytest
+    from app.ocr import extract
+
+    statuses = []
+
+    def fake_report(document_id, status, text=None, error=None):
+        statuses.append(status)
+        return 200 if status == "PROCESSING" else 503
+
+    monkeypatch.setattr(consumer, "_report", fake_report)
+    monkeypatch.setattr(
+        consumer.httpx,
+        "get",
+        lambda url, timeout=None: httpx.Response(
+            200,
+            content=b"bad",
+            headers={"content-disposition": 'filename="x.pdf"'},
+            request=httpx.Request("GET", url),
+        ),
+    )
+    monkeypatch.setattr(consumer.extract, "extract", lambda data, name: (_ for _ in ()).throw(extract.UnreadableFile("corrupt")))
+
+    with pytest.raises(RuntimeError, match="503"):
+        consumer.process(7)
+    assert statuses == ["PROCESSING", "FAILED"]

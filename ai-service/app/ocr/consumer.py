@@ -57,7 +57,9 @@ def process(document_id):
         result = extract.extract(file.content, _file_name(file))
     except (extract.UnsupportedFormat, extract.UnreadableFile, paddle_vl.BadDocument) as e:
         log.warning("OCR: tai lieu %s loi vinh vien: %s", document_id, e)
-        _report(document_id, "FAILED", error=str(e))
+        reported = _report(document_id, "FAILED", error=str(e))
+        if reported >= 300 and reported != 404:
+            raise RuntimeError(f"file-service tra {reported} khi bao loi OCR")
         return
     reported = _report(document_id, "COMPLETED", text=result.text)
     if reported >= 300 and reported != 404:
@@ -100,6 +102,7 @@ def _run_consumer():
         log.warning("pika chua duoc cai, OCR consumer khong khoi dong.")
         return
     while True:
+        connection = None
         try:
             params = pika.URLParameters(RABBITMQ_URL)
             params.heartbeat = 60
@@ -113,6 +116,12 @@ def _run_consumer():
         except Exception as e:
             log.error("OCR consumer loi (%s). Thu lai sau %ds...", type(e).__name__, RETRY_DELAY_S)
             time.sleep(RETRY_DELAY_S)
+        finally:
+            if connection is not None and getattr(connection, "is_open", False):
+                try:
+                    connection.close()
+                except Exception:
+                    pass
 
 
 def start_consumer():

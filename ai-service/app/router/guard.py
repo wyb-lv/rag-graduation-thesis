@@ -107,8 +107,16 @@ def harden_prompt(rules, canary_from=None):
 
 # ---- Dau ra ----
 
-_KEY = re.compile(r"\bgsk_[A-Za-z0-9]{16,}|\bamqps?://[^\s:@/]+:[^\s@/]+@")
-_ENV_LINE = re.compile(r"\b(?:GROQ_API_KEY|API_KEY|RABBITMQ_URL|GUARD_CANARY)\b[^\S\n]*=[^\S\n]*\S", re.I)
+_KEY = re.compile(
+    r"\bgsk_[A-Za-z0-9]{16,}"
+    r"|\bAIza[A-Za-z0-9_-]{20,}"
+    r"|\bsk_[A-Za-z0-9]{20,}"
+    r"|\b(?:amqps?|mongodb(?:\+srv)?)://[^\s:@/]+:[^\s@/]+@"
+)
+_ENV_LINE = re.compile(
+    r"\b(?:GROQ_API_KEY|GEMINI_API_KEY|ELEVENLABS_API_KEY|API_KEY|INTERNAL_TOKEN|RABBITMQ_URL|MONGODB_URI|GUARD_CANARY)\b[^\S\n]*=[^\S\n]*\S",
+    re.I,
+)
 _TAIL = 600  # so ky tu cuoi giu lai de bat canary / bi mat bi cat doi qua hai delta
 
 
@@ -117,11 +125,12 @@ def _squash(text):
 
 
 def check_output(text):
-    """False neu cau tra loi lo canary, lo system prompt (>= 12 tu lien tiep) hoac chua bi mat (khoa Groq, NAME=value)."""
+    """False neu cau tra loi lo canary, lo system prompt (>= 12 tu lien tiep) hoac chua bi mat (khoa API, URI, NAME=value)."""
     if _KEY.search(text) or _ENV_LINE.search(text):
         return False
-    if cfg.GROQ_API_KEY and len(cfg.GROQ_API_KEY) >= 8 and cfg.GROQ_API_KEY in text:
-        return False
+    for secret in (cfg.GROQ_API_KEY, cfg.GEMINI_API_KEY, cfg.ELEVENLABS_API_KEY, cfg.INTERNAL_TOKEN):
+        if secret and len(secret) >= 8 and secret in text:
+            return False
     canary = _protected["canary"]
     if canary and (canary.lower() in text.lower() or _squash(canary) in _squash(text)):
         return False

@@ -167,14 +167,40 @@ class SessionStore:
         Session dang co request giu hoac cho (users > 0) thi giu lai."""
         now = time.monotonic()
         for key in list(self._entries):
-            entry = self._entries[key]
-            if entry.users or not (now - entry.used > cfg.SESSION_TTL_S or len(self._entries) > cfg.SESSION_MAX_SESSIONS):
+            entry = self._entries.get(key)
+            if entry is None or entry.users or not (now - entry.used > cfg.SESSION_TTL_S or len(self._entries) > cfg.SESSION_MAX_SESSIONS):
                 continue
-            async with entry.lock:  # users == 0 nen lock ranh; chan request moi doc lich su giua luc dang xoa
-                await entry.memory.areset()
-            if not entry.users:
+            entry.users += 1
+            try:
+                async with entry.lock:  # users >= 1: chan request moi doc/tao entry khac giua luc dang xoa
+                    if entry.users == 1 and self._entries.get(key) is entry:
+                        await entry.memory.areset()
+            finally:
+                entry.users -= 1
+            if not entry.users and self._entries.get(key) is entry and (
+                now - entry.used > cfg.SESSION_TTL_S or len(self._entries) > cfg.SESSION_MAX_SESSIONS
+            ):
                 self._entries.pop(key, None)
         await self._sweep()
+
+    async def delete_with_lock(self, key, delete_fn):
+        """Dong bo xoa lich su session va kho luu tru ma khong cap/day session khac khi key khong ton tai."""
+        entry = self._entries.get(key)
+        if entry is None:
+            deleted = await delete_fn()
+            if deleted and cfg.SESSION_STORE == "sqlite" and key not in self._entries:
+                await self._chat_store.delete_messages(key)
+            return deleted
+        entry.users += 1
+        try:
+            async with entry.lock:
+                await entry.memory.areset()
+                deleted = await delete_fn()
+                if entry.users == 1 and self._entries.get(key) is entry:
+                    self._entries.pop(key, None)
+                return deleted
+        finally:
+            entry.users -= 1
 
     async def _sweep(self):
         """SESSION_STORE=sqlite: xoa dong cua session het han ma khong ai goi lai (khong nam trong _entries); moi SESSION_TTL_S mot lan."""
@@ -186,6 +212,8 @@ class SessionStore:
             if key in self._entries:
                 continue
             messages = await self._chat_store.get_messages(key, status=None)
+            if key in self._entries:
+                continue
             if not messages or _expired(messages[-1]):
                 await self._chat_store.delete_messages(key)
 
