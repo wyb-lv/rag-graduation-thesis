@@ -13,7 +13,7 @@ services:
       POSTGRES_USER: ${AUTH_DB_USER:-postgres}
       POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-change_me_auth_db}
     ports:
-      - "5436:5432"   # 5432 thường bị Postgres cài sẵn trên máy chiếm
+      - "127.0.0.1:5436:5432"   # 5432 thường bị Postgres cài sẵn trên máy chiếm (chỉ loopback)
     volumes:
       - auth_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -32,7 +32,7 @@ services:
       POSTGRES_USER: ${ACCOUNT_DB_USER:-postgres}
       POSTGRES_PASSWORD: ${ACCOUNT_DB_PASSWORD:-change_me_account_db}
     ports:
-      - "5437:5432"
+      - "127.0.0.1:5437:5432"
     volumes:
       - account_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -50,7 +50,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-file_service}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - file_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -69,8 +69,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-file_service}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-secret}
     ports:
-      - "5672:5672"
-      - "15672:15672"   # Giao diện quản trị: http://localhost:15672
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"   # Giao diện quản trị: http://localhost:15672
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -108,8 +108,8 @@ services:
     container_name: kltn-qdrant
     restart: unless-stopped
     ports:
-      - "6333:6333"   # REST + dashboard (http://localhost:6333/dashboard)
-      - "6334:6334"   # gRPC
+      - "127.0.0.1:6333:6333"   # REST + dashboard (http://localhost:6333/dashboard)
+      - "127.0.0.1:6334:6334"   # gRPC
     volumes:
       - qdrant_storage:/qdrant/storage
 
@@ -172,8 +172,8 @@ services:
       ACCOUNT_GRPC_HOST: account-service   # gọi account-service (lấy tài khoản, mật khẩu đã băm, token_version)
       ACCOUNT_GRPC_PORT: 9092
     ports:
-      - "8081:8081"   # REST
-      - "9091:9091"   # gRPC (gateway validate token)
+      - "127.0.0.1:8081:8081"   # REST (chỉ loopback: bên ngoài đi qua nginx -> api-gateway để giữ rate limit)
+      - "127.0.0.1:9091:9091"   # gRPC (chỉ nội bộ/loopback)
 
   # REST (8082) chỉ api-gateway gọi tới, gRPC (9092) chỉ auth-service gọi tới: tin header X-User-Role / không xác thực gRPC
   # nên KHÔNG publish cổng nào ra host.
@@ -240,7 +240,7 @@ services:
       # Lưu trữ hội thoại (luôn bật). Mật khẩu có ký tự đặc biệt phải URL-encode
       MONGODB_URI: mongodb://${MONGO_USER:-hsu}:${MONGO_PASSWORD:-change_me_mongo}@mongodb:27017/?authSource=admin
     ports:
-      - "8001:8000"   # API + Swagger UI (http://localhost:8001/docs); 8000 hay bị uvicorn chạy tay trên máy chiếm
+      - "127.0.0.1:8001:8000"   # Chỉ loopback: bên ngoài đi qua nginx -> api-gateway (tránh giả mạo X-User-Id / gọi thẳng /embed)
     volumes:
       - hf_cache:/data/hf   # model embedding + reranker (~3GB), tải lần đầu khi có request /ask
       - groq_cache:/data/groq_cache

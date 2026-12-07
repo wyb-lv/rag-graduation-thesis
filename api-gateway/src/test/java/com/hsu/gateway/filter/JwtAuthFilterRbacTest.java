@@ -96,4 +96,30 @@ class JwtAuthFilterRbacTest {
         assertEquals(401, call("POST", "/api/ai/ask", chain).getStatus());
         assertNull(chain.getRequest());
     }
+
+    @Test
+    void nonCorsOptionsIsRejectedAndPublicPathsStripSpoofedIdentityHeaders() throws Exception {
+        MockFilterChain blockedChain = new MockFilterChain();
+        MockHttpServletRequest plainOptions = new MockHttpServletRequest("OPTIONS", "/api/accounts");
+        plainOptions.addHeader("X-User-Role", "ADMIN");
+        MockHttpServletResponse optionsRes = new MockHttpServletResponse();
+        filter.doFilter(plainOptions, optionsRes, blockedChain);
+        assertEquals(401, optionsRes.getStatus());
+        assertNull(blockedChain.getRequest());
+
+        org.junit.jupiter.api.Assertions.assertFalse(JwtAuthFilter.isPublic("/actuator/env"));
+        org.junit.jupiter.api.Assertions.assertFalse(JwtAuthFilter.isPublic("/healthcheck"));
+        org.junit.jupiter.api.Assertions.assertTrue(JwtAuthFilter.isPublic("/actuator/health"));
+
+        MockFilterChain pubChain = new MockFilterChain();
+        MockHttpServletRequest pubReq = new MockHttpServletRequest("GET", "/api/ai/health");
+        pubReq.addHeader("X-User-Role", "ADMIN");
+        pubReq.addHeader("X-User-Id", "999");
+        MockHttpServletResponse pubRes = new MockHttpServletResponse();
+        filter.doFilter(pubReq, pubRes, pubChain);
+        assertEquals(200, pubRes.getStatus());
+        HttpServletRequest forwarded = (HttpServletRequest) pubChain.getRequest();
+        assertNull(forwarded.getHeader("X-User-Role"));
+        assertNull(forwarded.getHeader("X-User-Id"));
+    }
 }

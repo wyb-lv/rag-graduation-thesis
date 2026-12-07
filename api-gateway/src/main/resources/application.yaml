@@ -47,6 +47,11 @@ spring:
             filters:
               - StripPrefix=2
               - RemoveRequestHeader=Origin
+          streaming-media-types:
+            - text/event-stream
+            - application/stream+json
+            - application/x-ndjson
+            - audio/mpeg
 server:
   port: ${SERVER_PORT:9090}
 
@@ -54,15 +59,10 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway,metrics
+        include: health
   endpoint:
     health:
-      show-details: always
-    gateway:
-      access: unrestricted
-  info:
-    env:
-      enabled: true
+      show-details: never
 
 info:
   app:

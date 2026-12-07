@@ -34,7 +34,7 @@ public class CorsConfig {
         config.setAllowedOrigins(origins.stream().map(String::trim).toList());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of("Content-Disposition", "X-Request-Id"));
+        config.setExposedHeaders(List.of("Content-Disposition", "X-Request-Id", "X-Session-Id", "X-Call-Action"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

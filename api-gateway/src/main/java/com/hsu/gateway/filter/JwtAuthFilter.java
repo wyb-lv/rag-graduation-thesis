@@ -16,6 +16,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Component
@@ -25,6 +26,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     @GrpcClient("auth-service")
     private TokenValidationServiceBlockingStub tokenValidationStub;
 
+    private static final long GRPC_DEADLINE_SECONDS = 3L;
+    private static final Set<String> IDENTITY_HEADERS = Set.of(
+            "x-user-id", "x-user-name", "x-user-role", "x-department-id"
+    );
+
     // Danh sách các URL công khai không cần kiểm tra Token
     private static final List<String> PUBLIC_PATHS = List.of(
             "/api/auth/login",
@@ -32,16 +38,28 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             "/api/auth/logout",
             "/api/ai/health",
             "/health",
-            "/actuator",
+            "/actuator/health",
             // Swagger UI của gateway (trang, webjar và tài liệu OpenAPI), xem com.hsu.gateway.docs
             "/swagger-ui",
-            "/webjars/",
+            "/swagger-ui.html",
+            "/webjars",
             "/v3/api-docs"
     );
 
-    /** Đường dẫn không cần token. */
+    /** Đường dẫn không cần token (khớp chính xác hoặc theo ranh giới segment '/'). */
     public static boolean isPublic(String path) {
-        return PUBLIC_PATHS.stream().anyMatch(path::startsWith);
+        if (path == null) return false;
+        return PUBLIC_PATHS.stream().anyMatch(p -> path.equals(p) || path.startsWith(p + "/"));
+    }
+
+    private static boolean isCorsPreflight(HttpServletRequest request) {
+        return "OPTIONS".equalsIgnoreCase(request.getMethod())
+                && request.getHeader("Origin") != null
+                && request.getHeader("Access-Control-Request-Method") != null;
+    }
+
+    private static boolean isIdentityHeader(String name) {
+        return name != null && IDENTITY_HEADERS.contains(name.toLowerCase(Locale.ROOT));
     }
 
     @Override
@@ -49,9 +67,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         String path = request.getRequestURI();
 
-        // Bỏ qua các path công khai hoặc request OPTIONS (preflight CORS)
-        if ("OPTIONS".equalsIgnoreCase(request.getMethod()) || isPublic(path)) {
-            chain.doFilter(request, response);
+        // Chỉ bỏ qua các path công khai hoặc preflight CORS hợp lệ; luôn gỡ bỏ header X-User-* giả từ client
+        if (isCorsPreflight(request) || isPublic(path)) {
+            chain.doFilter(new HeaderMapRequestWrapper(request), response);
             return;
         }
 
@@ -64,9 +82,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
         String token = authHeader.substring(7).trim();
 
-        // Gọi gRPC sang auth-service
+        // Gọi gRPC sang auth-service (kèm deadline tránh treo vô hạn nếu auth-service đơ)
         try {
-            TokenValidationResponse validationResponse = tokenValidationStub.validateToken(
+            var stub = tokenValidationStub.withDeadlineAfter(GRPC_DEADLINE_SECONDS, TimeUnit.SECONDS);
+            TokenValidationResponse validationResponse = (stub != null ? stub : tokenValidationStub).validateToken(
                     TokenValidationRequest.newBuilder().setToken(token).build()
             );
 
@@ -145,23 +164,25 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
         @Override
         public String getHeader(String name) {
-            String val = customHeaders.get(name);
-            return (val != null) ? val : super.getHeader(name);
+            if (customHeaders.containsKey(name)) return customHeaders.get(name);
+            return isIdentityHeader(name) ? null : super.getHeader(name);
         }
         @Override
         public Enumeration<String> getHeaders(String name) {
-            String val = customHeaders.get(name);
-            if (val != null) {
-                return Collections.enumeration(List.of(val));
+            if (customHeaders.containsKey(name)) {
+                return Collections.enumeration(List.of(customHeaders.get(name)));
             }
-            return super.getHeaders(name);
+            return isIdentityHeader(name) ? Collections.emptyEnumeration() : super.getHeaders(name);
         }
         @Override
         public Enumeration<String> getHeaderNames() {
             Set<String> set = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
             Enumeration<String> e = super.getHeaderNames();
             while (e.hasMoreElements()) {
-                set.add(e.nextElement());
+                String h = e.nextElement();
+                if (!isIdentityHeader(h)) {
+                    set.add(h);
+                }
             }
             set.addAll(customHeaders.keySet());
             return Collections.enumeration(set);

@@ -48,6 +48,8 @@ Thumbs.db
 
 # ── Tài liệu & Markdown / Notebook thực nghiệm ──
 *.md
+*.docx
+~$*.docx
 *.ipynb
 indexing_vector.ipynb
 speech_benchmark.ipynb
@@ -90,3 +92,7 @@ wheels/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# ── Benchmark STT / TTS ──
+.venv-bench/
+ai-service/benchmarks/

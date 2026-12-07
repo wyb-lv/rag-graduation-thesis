@@ -5,7 +5,7 @@ Graduation thesis project: a chatbot that answers students' questions from the u
 - **RAG question answering**: dense vector search (BGE-M3) and BM25 keyword search run together, are merged with RRF inside Qdrant, re-scored by a reranker, and an LLM (Groq Qwen) writes the answer with citations. Answers stream over SSE.
 - **LLM router** (Gemini): recognises greetings, off-topic questions and follow-ups, and rewrites the question before retrieval. Prompt-injection guards on input and output.
 - **OCR**: PDFs with a text layer and DOCX files are read directly (no recognition errors possible); scanned pages and images go through PaddleOCR-VL-1.6. Tables are kept as Markdown.
-- **Voice**: speech-to-text (STT) and text-to-speech (TTS), plus a voice-call mode.
+- **Voice**: speech-to-text (ElevenLabs Scribe v2 with Groq Whisper fallback) and text-to-speech (ElevenLabs Flash v2.5 with Google TTS fallback), plus a real-time voice-call mode with barge-in and Voice RAG fast-path.
 - **Accounts and roles**: JWT login; account management for ADMIN.
 
 ## Architecture
@@ -50,7 +50,7 @@ Main gateway routes (the full list is in the Swagger UI):
 |---|---|
 | `/api/accounts/**` | account-service (ADMIN only, except `/me`) |
 | `/api/documents/**` | file-service |
-| `/api/ai/ask`, `/api/ai/ask/stream`, `/api/ai/embed`, `/api/ai/health` | ai-service (`/api/ai` prefix stripped) |
+| `/api/ai/ask`, `/api/ai/ask/stream`, `/api/ai/ask/voice/stream`, `/api/ai/stt`, `/api/ai/tts`, `/api/ai/call/**`, `/api/ai/conversations/**`, `/api/ai/embed`, `/api/ai/health` | ai-service (`/api/ai` prefix stripped) |
 
 ### Document ingestion flow
 
@@ -67,7 +67,7 @@ Re-run OCR for one document: `POST /api/documents/{id}/ocr`. Re-embed without OC
 ## Requirements
 
 - Docker Desktop (WSL2 on Windows) and an **NVIDIA GPU** with a CUDA 12.6+ driver. The GPU is used by the embedding model, the reranker and PaddleOCR-VL.
-- API keys for **Gemini** (router) and **Groq** (answer LLM, STT).
+- API keys for **Gemini** (router), **Groq** (answer LLM, fallback STT), and **ElevenLabs** (primary STT/TTS; optional — falls back to Groq Whisper & Google TTS if omitted).
 - To run services outside Docker: JDK 21, Python 3.13, Node.js.
 
 ## Quick start with Docker
@@ -83,6 +83,10 @@ GEMINI_API_KEY=...
 GEMINI_MODEL=gemini-3.5-flash-lite
 GROQ_API_KEY=...
 GROQ_QWEN_MODEL=qwen/qwen3.8-27b
+ELEVENLABS_API_KEY=...
+ELEVENLABS_VOICE_ID=pNInz6obpgDQGcFmaJgB
+STT_PROVIDER=elevenlabs
+TTS_PROVIDER=elevenlabs
 STT_MODEL=whisper-large-v3
 EOF
 
@@ -90,7 +94,7 @@ EOF
 docker compose up -d --build        # Compose v1: docker-compose
 ```
 
-The first start is slow: PaddleOCR images are several GB, vLLM compiles for a few minutes, and ai-service downloads the embedding model + the reranker (~3 GB) into the `hf_cache` volume on the first request.
+The first start is slow: PaddleOCR images are several GB, vLLM compiles for a few minutes, and ai-service downloads the embedding model + the reranker (~3 GB) into the `hf_cache` volume on startup (`warm_up`).
 
 Then:
 
@@ -132,7 +136,7 @@ This runs on an RTX 3050 Laptop 4 GiB, but very little VRAM is left for ai-servi
 docker compose up -d postgres-auth postgres-account postgres-file rabbitmq seaweedfs qdrant mongodb
 
 cd ai-service && uvicorn app.api:app --reload --port 8000
-cd file-service && ./mvnw spring-boot:run          # same for auth-service and api-gateway (account-service: mvn)
+cd file-service && ./mvnw spring-boot:run          # same for auth-service, account-service, and api-gateway
 ```
 
 ai-service tests (no outbound network): `cd ai-service && pytest -m "not integration and not live"`. `integration` tests need the real models and Qdrant; `live` tests call the real Gemini API and use quota, so they only run with an explicit `-m live`.
@@ -147,7 +151,7 @@ ai-service tests (no outbound network): `cd ai-service && pytest -m "not integra
 | `GATEWAY_PORT`, `GATEWAY_REPLICAS`, `CORS_ORIGINS`, `AI_RPS`, `FILE_RPS`, `AUTH_RPS` | nginx port, number of api-gateway copies behind it, allowed frontend origins, per-IP requests-per-second limits (enforced by nginx) |
 | `POSTGRES_*`, `AUTH_DB_*`, `ACCOUNT_DB_*`, `RABBITMQ_*`, `SEAWEEDFS_*`, `MONGO_*` | Infrastructure credentials |
 | `OCR_VLM_GPU_UTIL`, `OCR_VLM_MAX_SEQS`, `OCR_VLM_MAX_BATCHED_TOKENS`, `PADDLEOCR_IMAGE_TAG` | Tune PaddleOCR-VL to your GPU |
-| `ai-service/.env` | `GEMINI_*`, `GROQ_*`, `STT_MODEL`; thresholds, models and devices are described in [ai-service/API.md](ai-service/API.md) |
+| `ai-service/.env` | `GEMINI_*`, `GROQ_*`, `ELEVENLABS_*`, `STT_*`, `TTS_*`, `VOICE_*`; thresholds, models and devices are described in [ai-service/API.md](ai-service/API.md) |
 
 ## Further reading
 
@@ -159,7 +163,7 @@ The ai-service documents are written in Vietnamese.
 
 ## Notes
 
-- file-service has no user authentication of its own (JWT is checked by the gateway), so it must only be reachable through the gateway. Its port 8080 is bound to `127.0.0.1` in `docker-compose.yml`; do not publish it on other interfaces.
+- `file-service`, `auth-service`, `ai-service`, and the infrastructure databases/queues bind to `127.0.0.1` in `docker-compose.yml` so external callers must go through `nginx -> api-gateway` (JWT, RBAC, and IP rate limits); `account-service` does not publish any host port at all. Do not expose internal service ports publicly.
 - `/internal/**` on file-service (the OCR result callback from ai-service) requires the `X-Internal-Token` header to match `INTERNAL_TOKEN`; with no token configured it rejects every request. The gateway does not route `/internal/**` either.
 - CORS is handled by the gateway; ai-service must not add `CORSMiddleware`.
 - Rate limiting lives in nginx, not in the gateway: run the gateway alone (`./mvnw spring-boot:run`) and there is no rate limit. Limits are keyed on the TCP peer address, so put nothing between the client and nginx that hides the real IP (or add the `realip` module first).- Before a real deployment, change `JWT_SECRET` and the infrastructure passwords and turn off `ACCOUNT_SEED_ENABLED`.
