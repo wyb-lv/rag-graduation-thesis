@@ -1,13 +1,20 @@
 import type { User } from '@/types'
 import { UserAvatar } from './UserAvatar'
 import { useChat } from '@/context/ChatContext'
+import { getKhoa } from '@/services/authService'
 
 interface UserProfileProps {
   user: User
 }
 
 export function UserProfile({ user }: UserProfileProps) {
-  const { logout } = useChat()
+  const { logout, isAdmin } = useChat()
+  const khoa = getKhoa()
+  const subtitle = isAdmin
+    ? 'Quản trị viên'
+    : khoa
+      ? `Sinh viên · Khóa ${khoa}`
+      : 'Sinh viên / Người dùng'
 
   return (
     <div className="h-14 px-2.5 border-t border-stroke flex items-center justify-between gap-2 flex-shrink-0">
@@ -18,7 +25,7 @@ export function UserProfile({ user }: UserProfileProps) {
             {user.name}
           </span>
           <span className="text-xs text-muted truncate">
-            MSSV: {user.studentId}
+            {subtitle}
           </span>
         </div>
       </div>

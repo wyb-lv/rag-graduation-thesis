@@ -31,14 +31,16 @@ def archive(monkeypatch):
         if db.fail:
             raise ConnectionError("mongodb://user:SECRET@host:27017 unreachable")
 
-    async def add_turn(sid, user_id, question, answer, intent):
+    async def add_turn(sid, user_id, question, answer, intent, sources=None):
         check()
         now = datetime.now(timezone.utc)
         doc = db.docs.setdefault(session.key_for(sid, user_id), {
             "session_id": sid, "user_id": user_id, "title": question[:cfg.CONVERSATION_TITLE_CHARS], "created_at": now, "messages": []})
         doc["updated_at"] = now
-        doc["messages"] += [{"role": "user", "content": question, "ts": now},
-                            {"role": "assistant", "content": answer, "intent": intent, "ts": now}]
+        assistant_msg = {"role": "assistant", "content": answer, "intent": intent, "ts": now}
+        if sources:
+            assistant_msg["sources"] = conversations._compact_sources(sources)
+        doc["messages"] += [{"role": "user", "content": question, "ts": now}, assistant_msg]
 
     async def list_for(user_id, limit):
         check()
@@ -141,6 +143,38 @@ def test_get_returns_the_messages_and_never_another_users_conversation(client, a
     assert client.get(f"/conversations/{SID2}", headers=U1).status_code == 404
 
 
+def test_archive_persists_and_returns_sources_while_stripping_duplicate_payload_text(client, archive, monkeypatch):
+    hit = {
+        "source": "Quy chế học bổng",
+        "text": "[Quy chế học bổng – Điều 19]\n4. Học bổng xét theo năm học.",
+        "rerank_score": 0.96,
+        "retrieval_score": 0.88,
+        "payload": {"document_id": 12, "dieu": "Điều 19. Tổ chức thực hiện", "text": "BAN_SAO_TRUNG_LAP"},
+    }
+    monkeypatch.setattr(qm, "ask", lambda q, **kw: ("ANS-ASK", [hit], True))
+    monkeypatch.setattr(qm, "find_hits", lambda q, **kw: [hit])
+
+    ask(client, "/ask", "cau hoi ask", sid=SID)
+    ask(client, "/ask/stream", "cau hoi stream", sid=SID2)
+
+    for session_id in (SID, SID2):
+        body = client.get(f"/conversations/{session_id}", headers=U1).json()
+        assert body["messages"][0]["sources"] == []
+        saved_sources = body["messages"][1]["sources"]
+        assert len(saved_sources) == 1
+        assert saved_sources[0]["source"] == "Quy chế học bổng"
+        assert saved_sources[0]["payload"]["dieu"] == "Điều 19. Tổ chức thực hiện"
+        assert saved_sources[0]["payload"]["document_id"] == 12
+        assert "text" not in saved_sources[0]["payload"]
+
+
+def test_old_conversation_messages_without_sources_default_to_empty_list(client, archive):
+    ask(client, "/ask", "cu")
+    archive.docs[session.key_for(SID, "u1")]["messages"][1].pop("sources", None)
+    body = client.get(f"/conversations/{SID}", headers=U1).json()
+    assert body["messages"][1]["sources"] == []
+
+
 @pytest.mark.parametrize("method", ["get", "delete"])
 def test_a_non_uuid_session_id_is_a_400(client, archive, method):
     assert getattr(client, method)("/conversations/abc", headers=U1).status_code == 400
@@ -189,13 +223,16 @@ def mongo_test(fn):
     async def run(mod):
         from pymongo.errors import ServerSelectionTimeoutError
         try:
-            await mod.collection().delete_many({})
-        except ServerSelectionTimeoutError:
-            pytest.skip("khong ket noi duoc MongoDB (dat TEST_MONGODB_URI)")
-        try:
-            await fn(mod)
+            try:
+                await mod.collection().delete_many({})
+            except ServerSelectionTimeoutError:
+                pytest.skip("khong ket noi duoc MongoDB (dat TEST_MONGODB_URI)")
+            try:
+                await fn(mod)
+            finally:
+                await mod.collection().drop()
         finally:
-            await mod.collection().drop()
+            await mod.close()
 
     def wrapper(mongo):
         asyncio.run(run(mongo))

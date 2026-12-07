@@ -15,6 +15,7 @@ FE goi:
 Model embedding va reranker nap ngay khi server khoi dong (thread nen) va nam trong bo nho cho cac
 request sau. Request toi khi dang nap se cho nap xong roi chay tiep. GET /health -> "models": pending/ready/error.
 """
+import asyncio
 import json
 import logging
 import threading
@@ -97,7 +98,19 @@ async def lifespan(app):
     # Khoi dong RabbitMQ consumer de nhan job embed tu file-service; broker chua len thi consumer tu thu ket noi lai
     embed_consumer.start_consumer()
     ocr_consumer.start_consumer()  # OCR (PDF / DOCX / ảnh) thay cho OCR cũ của file-service
-    yield
+    try:
+        yield
+    finally:
+        try:
+            await conversations.close()
+        finally:
+            try:
+                await router_llm.close()
+            finally:
+                try:
+                    await tts.close()
+                finally:
+                    stt.close()
 
 
 app = FastAPI(title="RAG QA API", lifespan=lifespan)
@@ -251,18 +264,20 @@ def _history(t):
     return t.session.history if t.session else []
 
 
-async def _remember(t, answer, intent, store=True):
+async def _remember(t, answer, intent, store=True, sources=None, archive=True):
     """Luu luot da hoan tat. Loi luu khong lam hong cau tra loi da co.
-    `store`=False (bi chan / lac de): khong vao lich su prompt cua session nhung van vao kho luu tru, vi nguoi dung da thay luot nay."""
+    `store`=False (bi chan / lac de): khong vao lich su prompt cua session nhung van vao kho luu tru khi `archive`=True.
+    `archive`=False (cuoc goi truc tiep): chi giu ngu canh ngan han trong `t.session`, khong tao lich su hoi thoai."""
     if t.session and store:
         try:
             await t.session.add_turn(t.question, answer, intent.value, {"khoa": t.khoa, "kho": t.kho})
         except Exception as e:
             log.warning("session %s: khong luu duoc luot nay (%s)", session.digest(t.sid), type(e).__name__)
-    try:
-        await conversations.add_turn(t.sid, t.user_id, t.question, answer, intent.value)
-    except Exception as e:
-        log.warning("session %s: khong luu duoc vao kho hoi thoai (%s)", session.digest(t.sid), type(e).__name__)
+    if archive:
+        try:
+            await conversations.add_turn(t.sid, t.user_id, t.question, answer, intent.value, sources=sources)
+        except Exception as e:
+            log.warning("session %s: khong luu duoc vao kho hoi thoai (%s)", session.digest(t.sid), type(e).__name__)
 
 
 @app.post("/ask", response_model=AskResponse)
@@ -282,8 +297,9 @@ async def ask(payload: AskRequest, request: Request):
                 answer, hits, in_scope = await run_in_threadpool(qm.ask, t.question, **kw)
             intent = Intent.BLOCKED if answer == cfg.GUARD_REFUSAL_ANSWER else Intent.RAG  # guard dau ra da chan cau tra loi
             store = intent is Intent.RAG
-        await _remember(t, answer, intent, store)
-        return AskResponse(answer=answer, in_scope=in_scope, sources=_sources(hits), intent=intent.value, session_id=t.sid)
+        source_objs = _sources(hits)
+        await _remember(t, answer, intent, store, sources=[s.model_dump() for s in source_objs])
+        return AskResponse(answer=answer, in_scope=in_scope, sources=source_objs, intent=intent.value, session_id=t.sid)
     finally:
         _end(t)
 
@@ -337,7 +353,7 @@ async def ask_stream(payload: AskRequest, request: Request):
                 yield _sse({"event": "error", "detail": f"Loi khi goi LLM: {e}"})
                 return
             # truoc [DONE]: client dong ket noi ngay khi nhan [DONE] thi doan sau yield cuoi khong chay
-            await _remember(t, "".join(parts), intent, store)
+            await _remember(t, "".join(parts), intent, store, sources=sources)
             yield _sse("[DONE]")
         finally:
             _end(t)
@@ -357,6 +373,7 @@ class ConversationMessage(BaseModel):
     content: str
     intent: Optional[str] = None  # chi co o tin nhan cua tro ly
     ts: datetime
+    sources: List[Source] = Field(default_factory=list)
 
 
 class ConversationSummary(BaseModel):
@@ -552,10 +569,22 @@ def _voice_payload(
         raise HTTPException(status_code=422, detail=str(e))
 
 
-async def _prepare_rag_chunks(t: _Turn, payload: AskRequest, action: Action, *, voice_mode: bool = False):
+async def _prepare_rag_chunks(
+    t: _Turn,
+    payload: AskRequest,
+    action: Action,
+    *,
+    voice_mode: bool = False,
+    precomputed_dense: Optional[List[float]] = None,
+):
     """Truy van Qdrant va khoi tao stream generator cho /ask/voice/stream va /call/turn."""
     with _pipeline_errors():
-        hits = await run_in_threadpool(qm.find_hits, action.query or t.question, **_pipeline_kwargs(t, payload))
+        find_kw = _pipeline_kwargs(t, payload)
+        if voice_mode:
+            find_kw["voice_mode"] = True
+            if precomputed_dense is not None:
+                find_kw["precomputed_dense"] = precomputed_dense
+        hits = await run_in_threadpool(qm.find_hits, action.query or t.question, **find_kw)
         if not hits:
             return [], iter([qm.NO_RESULT_ANSWER])
         kw: Dict[str, Any] = {"history": _history(t)} if _history(t) else {}
@@ -624,7 +653,7 @@ async def ask_voice_stream(
             except Exception as e:
                 yield _sse({"event": "error", "detail": f"Loi khi goi LLM: {e}"})
                 return
-            await _remember(t, "".join(parts), intent, store)
+            await _remember(t, "".join(parts), intent, store, sources=sources)
             yield _sse("[DONE]")
         finally:
             _end(t)
@@ -726,6 +755,7 @@ async def call_turn(
       4. Nếu `goodbye` -> Đặt `X-Call-Action: hangup`; nếu RAG -> Truy vấn Qdrant & sinh câu trả lời khẩu ngữ (voice_mode=True).
       5. Cắt từng câu ngay khi LLM đang sinh, stream thẳng MP3 về cho Loa và lưu lượt hỏi đáp vào session.
     """
+    t0 = time.perf_counter()
     content, filename = await run_in_threadpool(_read_and_validate_audio, file)
     try:
         stt_result = await run_in_threadpool(stt.transcribe_speech, content, filename)
@@ -734,6 +764,7 @@ async def call_turn(
     except Exception as e:
         log.exception("Lỗi xử lý STT trong /call/turn")
         raise HTTPException(status_code=500, detail=f"Lỗi nhận diện giọng nói: {str(e)}")
+    stt_ms = int((time.perf_counter() - t0) * 1000)
 
     question = (stt_result.get("text") or "").strip()
     if question:
@@ -751,51 +782,106 @@ async def call_turn(
         return Response(content=b"", status_code=204, headers=silence_headers)
 
     payload = _voice_payload(question, top_k, kho, reference_date, khoa, loai_van_ban, session_id)
+    router_start = time.perf_counter()
     t = await _begin(payload, request)
+    embed_task: Optional[asyncio.Task] = None
+    if encoders.is_embedder_loaded():
+        embed_task = asyncio.create_task(run_in_threadpool(encoders.encode_texts, [t.question]))
+
+    def _discard_embed_task() -> None:
+        if embed_task is None:
+            return
+        if not embed_task.done():
+            embed_task.cancel()
+        embed_task.add_done_callback(lambda fut: fut.cancelled() or fut.exception())
+
     try:
         action = await _plan(t)
+        router_ms = int((time.perf_counter() - router_start) * 1000)
+        rag_ms = 0
+        llm_first_token_at: Optional[float] = None
         call_action = "hangup" if action.intent is Intent.GOODBYE else "listen"
         spoken_parts: List[str] = []
         if action.answer is not None:
+            _discard_embed_task()
             audio_iter = tts.stream_speech_chunks(action.answer, voice=cfg.TTS_VOICE)
             remember_args = (action.answer, action.intent, action.store)
         else:
-            _, raw_iter = await _prepare_rag_chunks(t, payload, action, voice_mode=True)
+            rag_start = time.perf_counter()
+            precomputed_dense: Optional[List[float]] = None
+            if embed_task is not None and (action.query or t.question) == t.question:
+                try:
+                    vec = await embed_task
+                    precomputed_dense = vec[0].tolist()
+                except Exception as e:
+                    log.warning("Pre-encode voice query lỗi (%s), tự encode lại ở RAG.", type(e).__name__)
+            else:
+                _discard_embed_task()
+            _, raw_iter = await _prepare_rag_chunks(
+                t, payload, action, voice_mode=True, precomputed_dense=precomputed_dense
+            )
+            rag_ms = int((time.perf_counter() - rag_start) * 1000)
 
             def capturing_iter():
+                nonlocal llm_first_token_at
                 for chunk in raw_iter:
                     if chunk:
+                        if llm_first_token_at is None:
+                            llm_first_token_at = time.perf_counter()
                         spoken_parts.append(chunk)
                     yield chunk
 
             audio_iter = tts.stream_speech_from_text_iter(capturing_iter(), voice=cfg.TTS_VOICE)
             remember_args = None
     except BaseException:
+        _discard_embed_task()
         _end(t)
         raise
 
     async def audio_stream():
+        stream_start = time.perf_counter()
+        first_audio_at: Optional[float] = None
         try:
             async for mp3_chunk in audio_iter:
                 if mp3_chunk:
+                    if first_audio_at is None:
+                        first_audio_at = time.perf_counter()
                     yield mp3_chunk
             if remember_args is not None:
-                await _remember(t, *remember_args)
+                await _remember(t, *remember_args, archive=False)
             else:
                 answer_text = "".join(spoken_parts).strip()
                 if answer_text:
-                    await _remember(t, answer_text, Intent.RAG, True)
+                    await _remember(t, answer_text, Intent.RAG, True, archive=False)
         except guard.OutputBlocked:
             try:
                 async for mp3_chunk in tts.stream_speech_chunks(cfg.GUARD_REFUSAL_ANSWER, voice=cfg.TTS_VOICE):
                     if mp3_chunk:
+                        if first_audio_at is None:
+                            first_audio_at = time.perf_counter()
                         yield mp3_chunk
-                await _remember(t, cfg.GUARD_REFUSAL_ANSWER, Intent.BLOCKED, False)
+                await _remember(t, cfg.GUARD_REFUSAL_ANSWER, Intent.BLOCKED, False, archive=False)
             except Exception:
                 log.exception("Lỗi khi stream câu từ chối guard trong /call/turn")
         except Exception:
             log.exception("Lỗi khi stream âm thanh trả lời trong /call/turn")
         finally:
+            end_at = time.perf_counter()
+            llm_ttft_ms = int((llm_first_token_at - stream_start) * 1000) if llm_first_token_at is not None else 0
+            tts_ttfa_ms = int((first_audio_at - stream_start) * 1000) if first_audio_at is not None else 0
+            total_ttfa_ms = int((first_audio_at - t0) * 1000) if first_audio_at is not None else 0
+            total_ms = int((end_at - t0) * 1000)
+            log.info(
+                "call_turn timing intent=%s stt_ms=%d router_ms=%d rag_ms=%d llm_ttft_ms=%d tts_ttfa_ms=%d total_ttfa_ms=%d total_ms=%d",
+                action.intent.value,
+                stt_ms,
+                router_ms,
+                rag_ms,
+                llm_ttft_ms,
+                tts_ttfa_ms,
+                total_ttfa_ms,
+                total_ms,
+            )
             _end(t)
 
     return StreamingResponse(

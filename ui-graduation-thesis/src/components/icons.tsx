@@ -48,10 +48,20 @@ export function ChatBubbleIcon({ className = 'w-5 h-5' }: IconProps) {
 
 export function MoreDotsIcon({ className = 'w-5 h-5' }: IconProps) {
   return (
-    <svg className={className} fill="currentColor" viewBox="0 0 24 24">
+    <svg className={className} fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="6" r="1.75" />
       <circle cx="12" cy="12" r="1.75" />
       <circle cx="12" cy="18" r="1.75" />
+    </svg>
+  )
+}
+
+export function TrashIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
     </svg>
   )
 }
@@ -61,6 +71,18 @@ export function SendArrowIcon({ className = 'w-4 h-4' }: IconProps) {
     <svg className={className} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" viewBox="0 0 24 24">
       <path d="M12 19V5" />
       <path d="M5 12l7-7 7 7" />
+    </svg>
+  )
+}
+
+export function WaveformIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 10v4" />
+      <path d="M8 7v10" />
+      <path d="M12 4v16" />
+      <path d="M16 7v10" />
+      <path d="M20 10v4" />
     </svg>
   )
 }

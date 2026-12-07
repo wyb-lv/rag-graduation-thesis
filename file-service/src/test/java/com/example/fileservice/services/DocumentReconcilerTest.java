@@ -86,5 +86,16 @@ class DocumentReconcilerTest {
         reconciler.reconcile();
 
         verify(documentService).deleteDocument(1L);
+        verify(embedJobs, never()).publishPrune(any());
+    }
+
+    @Test
+    void doesNothingWhenDatabaseIsEmpty() {
+        when(documents.findAllBy()).thenReturn(List.of());
+
+        reconciler.reconcile();
+
+        verify(storage, never()).listObjectNames();
+        verify(embedJobs, never()).publishPrune(any());
     }
 }

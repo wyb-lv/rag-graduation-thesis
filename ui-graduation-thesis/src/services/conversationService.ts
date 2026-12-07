@@ -52,16 +52,44 @@ export interface SttResponse {
   text: string
 }
 
-function mapSources(sources: RawApiSource[]): SourceCitation[] {
-  return sources.map((s, index) => ({
-    id: `src-${Date.now()}-${index}`,
-    type: 'document',
-    title: s.source,
-    description: `Độ tương đồng: ${(s.score * 100).toFixed(1)}%`,
-    text: s.text,
-    score: s.score,
-    fileType: s.source.split('.').pop()?.toUpperCase() || 'DOC',
-  }))
+const DOC_TYPE_LABELS: Record<string, string> = {
+  quy_che: 'Quy chế',
+  quy_dinh: 'Quy định',
+  thong_bao: 'Thông báo',
+  huong_dan: 'Hướng dẫn',
+  bieu_mau: 'Biểu mẫu',
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function mapSources(sources: RawApiSource[], idPrefix = `src-${Date.now()}`): SourceCitation[] {
+  return sources.map((s, index) => {
+    const payload = s.payload ?? {}
+    const rawDocId = payload.document_id
+    const documentId =
+      typeof rawDocId === 'string' || typeof rawDocId === 'number' ? rawDocId : undefined
+    const dieu = asNonEmptyString(payload.dieu)
+    const chuong = asNonEmptyString(payload.chuong)
+    const rawLoai = asNonEmptyString(payload.loai_van_ban)
+    const docType = rawLoai ? DOC_TYPE_LABELS[rawLoai] : undefined
+    const extMatch = s.source.match(/\.(pdf|docx?|txt|md)$/i)
+
+    return {
+      id: `${idPrefix}-${index}`,
+      type: 'document',
+      title: s.source,
+      description: `Độ tương đồng: ${(s.score * 100).toFixed(1)}%`,
+      text: s.text,
+      score: s.score,
+      fileType: extMatch ? extMatch[1].toUpperCase() : undefined,
+      documentId,
+      dieu,
+      chuong,
+      docType,
+    }
+  })
 }
 
 // Ném lỗi có thông điệp cho người dùng khi response không ok (401 = hết phiên, còn lại lấy `detail` của server)
@@ -81,7 +109,7 @@ interface RawConversationSummary {
 }
 
 interface RawConversation extends RawConversationSummary {
-  messages: { role: 'user' | 'assistant'; content: string; ts: string }[]
+  messages: { role: 'user' | 'assistant'; content: string; ts: string; sources?: RawApiSource[] }[]
 }
 
 /** Danh sách hội thoại của người dùng đang đăng nhập (mới nhất trước), `messages` rỗng cho đến khi mở bằng getConversationMessages. */
@@ -92,12 +120,27 @@ export async function listConversations(): Promise<Conversation[]> {
   return rows.map((r) => ({ id: r.session_id, title: r.title, messages: [], createdAt: r.created_at }))
 }
 
-/** Toàn bộ tin nhắn của một hội thoại. Server không lưu nguồn trích dẫn nên `sources` không có. */
+/** Toàn bộ tin nhắn và nguồn trích dẫn (nếu có) của một hội thoại. */
 export async function getConversationMessages(sessionId: string): Promise<Message[]> {
   const res = await authFetch(buildAiUrl(`/conversations/${encodeURIComponent(sessionId)}`))
   await assertOk(res, 'Không tải được cuộc hội thoại')
   const conv: RawConversation = await res.json()
-  return conv.messages.map((m, i) => ({ id: `${sessionId}-${i}`, role: m.role, content: m.content, timestamp: m.ts }))
+  return conv.messages.map((m, i) => ({
+    id: `${sessionId}-${i}`,
+    role: m.role,
+    content: m.content,
+    timestamp: m.ts,
+    sources: m.sources && m.sources.length > 0 ? mapSources(m.sources, `${sessionId}-${i}`) : undefined,
+  }))
+}
+
+/** Xoá một cuộc hội thoại (cả lịch sử ngắn hạn của session trên server). */
+export async function deleteConversation(sessionId: string): Promise<void> {
+  const res = await authFetch(buildAiUrl(`/conversations/${encodeURIComponent(sessionId)}`), {
+    method: 'DELETE',
+  })
+  if (res.status === 404) return
+  await assertOk(res, 'Không xoá được cuộc hội thoại')
 }
 
 async function consumeSseResponse(res: Response, callbacks: StreamCallbacks): Promise<void> {

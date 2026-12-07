@@ -33,6 +33,9 @@ public class DocumentReconciler {
         // Đọc DB trước rồi mới liệt kê SeaweedFS: upload ghi object trước, dòng DB sau, nên mọi dòng đã đọc đều có object trong danh sách.
         // Làm ngược lại thì tài liệu vừa upload bị tưởng là mất file và bị xóa.
         List<StoredFile> all = documents.findAllBy();
+        if (all.isEmpty()) {
+            return;
+        }
         Set<String> inStorage;
         try {
             inStorage = storage.listObjectNames();
@@ -59,6 +62,9 @@ public class DocumentReconciler {
             }
         }
 
-        embedJobs.publishPrune(all.stream().map(StoredFile::getId).filter(id -> !removed.contains(id)).toList());
+        List<Long> keepIds = all.stream().map(StoredFile::getId).filter(id -> !removed.contains(id)).toList();
+        if (!keepIds.isEmpty()) {
+            embedJobs.publishPrune(keepIds);
+        }
     }
 }

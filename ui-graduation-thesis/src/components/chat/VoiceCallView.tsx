@@ -12,9 +12,13 @@ interface VoiceCallViewProps {
 type CallPhase = 'connecting' | 'speaking' | 'listening' | 'thinking' | 'error'
 
 const SPEECH_THRESHOLD_DB = -40   // Ngưỡng phát hiện bắt đầu nói (dBFS)
-const BARGE_IN_THRESHOLD_DB = -26 // Ngưỡng nói cắt ngang khi trợ lý đang nói (dBFS)
-const BARGE_IN_HOLD_FRAMES = 3    // Số khung 60ms liên tiếp (~180ms) để xác nhận cắt ngang
-const SILENCE_HOLD_MS = 1100      // Ngừng nói 1.1s -> tự động chốt câu gửi về Backend
+const BARGE_IN_MIN_DB = -34       // Ngưỡng tối thiểu cắt lời (tai nghe / phòng yên tĩnh)
+const BARGE_IN_MAX_DB = -24       // Trần ngưỡng cắt lời khi loa ngoài lớn
+const BARGE_IN_MARGIN_DB = 7      // Biên độ vượt mức nền tiếng vọng loa để xác nhận giọng người dùng
+const BARGE_IN_HOLD_FRAMES = 3    // Số khung 40ms (~120ms) để xác nhận cắt lời
+const BARGE_IN_WARMUP_FRAMES = 4  // ~160ms đầu hiệu chuẩn nền tiếng vọng loa
+const BARGE_IN_INTERVAL_MS = 40   // Khớp cửa sổ fftSize=2048 (~42.7ms @ 48kHz), không bỏ sót âm
+const SILENCE_HOLD_MS = 750       // Ngừng nói 0.75s -> tự động chốt câu gửi về Backend
 const MIN_SPEECH_MS = 350         // Bỏ qua tiếng động ngắn dưới 350ms
 
 function computeMicDb(analyser: AnalyserNode, pcmData: Float32Array<ArrayBuffer>): number {
@@ -86,6 +90,27 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
     audioCtxRef.current = null
   }
 
+  const interruptSpeaking = () => {
+    if (!isMountedRef.current) return
+    stopPlaybackAndTimers()
+    startListeningTurn(false)
+  }
+
+  const interruptRef = useRef(interruptSpeaking)
+  interruptRef.current = interruptSpeaking
+
+  useEffect(() => {
+    if (phase !== 'speaking') return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return
+      if (e.target instanceof HTMLElement && e.target.closest('button, input, textarea, select')) return
+      e.preventDefault()
+      interruptRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [phase])
+
   const startBargeInMonitor = () => {
     if (bargeInTimerRef.current !== null) {
       window.clearInterval(bargeInTimerRef.current)
@@ -93,8 +118,13 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
     }
     const analyser = analyserRef.current
     if (!analyser) return
+    if (audioCtxRef.current?.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {})
+    }
 
     const pcmData = new Float32Array(analyser.fftSize)
+    let warmupFrames = 0
+    let echoFloorDb = -48
     let hotFrames = 0
 
     bargeInTimerRef.current = window.setInterval(() => {
@@ -103,16 +133,23 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
         return
       }
       const db = computeMicDb(analyser, pcmData)
-      if (db > BARGE_IN_THRESHOLD_DB) {
+      if (warmupFrames < BARGE_IN_WARMUP_FRAMES) {
+        echoFloorDb = Math.max(-55, Math.min(-31, warmupFrames === 0 ? db : Math.max(echoFloorDb, db)))
+        warmupFrames += 1
+        return
+      }
+
+      const thresholdDb = Math.min(BARGE_IN_MAX_DB, Math.max(BARGE_IN_MIN_DB, echoFloorDb + BARGE_IN_MARGIN_DB))
+      if (db > thresholdDb) {
         hotFrames += 1
         if (hotFrames >= BARGE_IN_HOLD_FRAMES) {
-          stopPlaybackAndTimers()
-          startListeningTurn(true)
+          interruptSpeaking()
         }
       } else {
-        hotFrames = 0
+        hotFrames = Math.max(0, hotFrames - 1)
+        echoFloorDb = Math.max(-55, Math.min(-31, echoFloorDb * 0.92 + db * 0.08))
       }
-    }, 60)
+    }, BARGE_IN_INTERVAL_MS)
   }
 
   const playBackendAudioStream = async (
@@ -306,7 +343,7 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
 
         const source = audioCtx.createMediaStreamSource(stream)
         const analyser = audioCtx.createAnalyser()
-        analyser.fftSize = 512
+        analyser.fftSize = 2048
         source.connect(analyser)
 
         micStreamRef.current = stream
@@ -364,7 +401,7 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
       <div className="flex flex-col items-center justify-center gap-8 my-auto">
         <div className="relative flex items-center justify-center w-48 h-48">
           <div
-            className={`absolute inset-0 rounded-full transition-all duration-150 ${
+            className={`pointer-events-none absolute inset-0 rounded-full transition-all duration-150 ${
               phase === 'speaking'
                 ? 'bg-fg/15 animate-ping'
                 : phase === 'listening'
@@ -373,25 +410,34 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
             }`}
             style={{ transform: `scale(${orbScale * 1.15})` }}
           />
-          <div
+          <button
+            type="button"
+            onClick={phase === 'speaking' ? interruptSpeaking : undefined}
+            disabled={phase !== 'speaking'}
+            aria-label={phase === 'speaking' ? 'Ngắt lời trợ lý để nói' : undefined}
+            title={phase === 'speaking' ? 'Bấm để ngắt lời trợ lý' : undefined}
             className={`relative w-32 h-32 rounded-full flex items-center justify-center shadow-lg transition-transform duration-100 ${
-              phase === 'speaking' || phase === 'listening'
-                ? 'bg-btn-primary-bg text-btn-primary-fg'
-                : phase === 'thinking'
-                  ? 'bg-panel text-fg border border-stroke-strong animate-pulse'
-                  : 'bg-panel text-fg border border-stroke-strong'
+              phase === 'speaking'
+                ? 'bg-btn-primary-bg text-btn-primary-fg cursor-pointer hover:opacity-95'
+                : phase === 'listening'
+                  ? 'bg-btn-primary-bg text-btn-primary-fg cursor-default'
+                  : phase === 'thinking'
+                    ? 'bg-panel text-fg border border-stroke-strong animate-pulse cursor-default'
+                    : 'bg-panel text-fg border border-stroke-strong cursor-default'
             }`}
             style={{ transform: `scale(${orbScale})` }}
           >
             <svg className="w-12 h-12 text-current" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v18m-4-14v10m8-10v10M4 10v4m16-4v4" />
             </svg>
-          </div>
+          </button>
         </div>
 
         <div className="h-6 flex items-center gap-2 text-sm text-muted">
           {phase === 'connecting' && <span>Đang kết nối cuộc gọi...</span>}
-          {phase === 'speaking' && <span className="text-fg font-medium">Trợ lý đang nói...</span>}
+          {phase === 'speaking' && (
+            <span className="text-fg font-medium">Trợ lý đang nói... (Nói chen hoặc bấm vòng tròn để ngắt lời)</span>
+          )}
           {phase === 'listening' && (
             <span className="text-fg font-medium">{isMuted ? 'Đang tắt Mic' : 'Đang nghe bạn nói...'}</span>
           )}

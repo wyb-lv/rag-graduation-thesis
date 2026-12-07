@@ -23,6 +23,11 @@ _load_lock = threading.Lock()
 _infer_lock = threading.Lock()  # model GPU dung chung giua cac thread cua FastAPI -> chay tuan tu
 
 
+def is_embedder_loaded() -> bool:
+    """True neu model embedding (BGE-M3) da duoc nap vao RAM/VRAM."""
+    return _embedder is not None
+
+
 def _device(configured):
     return configured or ("cuda:0" if torch.cuda.is_available() else "cpu")
 

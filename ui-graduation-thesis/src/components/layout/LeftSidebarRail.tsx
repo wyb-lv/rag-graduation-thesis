@@ -3,7 +3,7 @@ import { UserAvatar } from '@/components/sidebar/UserAvatar'
 import { useChat } from '@/context/ChatContext'
 
 export function LeftSidebarRail() {
-  const { toggleLeftSidebar, startNewChat, user, isAdmin, activeView, setActiveView } = useChat()
+  const { toggleLeftSidebar, startNewChat, user, isAdmin, activeView, setActiveView, activeId } = useChat()
 
   return (
     <aside className="w-[52px] h-full flex flex-col justify-between items-center z-20 flex-shrink-0 bg-sidebar text-fg select-none border-r border-stroke">
@@ -27,15 +27,12 @@ export function LeftSidebarRail() {
           <button
             aria-label="Đoạn chat mới"
             className={`w-9 h-9 flex items-center justify-center rounded-lg transition-colors ${
-              activeView === 'chat'
+              activeView === 'chat' && !activeId
                 ? 'text-fg bg-panel'
                 : 'text-muted hover:text-fg hover:bg-hover'
             }`}
             type="button"
-            onClick={() => {
-              setActiveView('chat')
-              startNewChat()
-            }}
+            onClick={startNewChat}
           >
             <PencilIcon className="w-5 h-5" />
           </button>
@@ -92,7 +89,13 @@ export function LeftSidebarRail() {
 
       {/* Đáy: Avatar căn giữa cột 52px (Cách lề đúng 10px, Tâm X = 26px) */}
       <div className="h-14 w-full flex items-center justify-center border-t border-stroke flex-shrink-0">
-        <button aria-label="Hồ sơ người dùng" type="button">
+        <button
+          aria-label="Hồ sơ người dùng"
+          title="Mở hồ sơ & đăng xuất"
+          type="button"
+          onClick={toggleLeftSidebar}
+          className="cursor-pointer rounded-full focus:outline-none"
+        >
           <UserAvatar initials={user.initials} color={user.avatarColor} />
         </button>
       </div>

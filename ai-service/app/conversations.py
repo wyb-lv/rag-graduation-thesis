@@ -24,6 +24,15 @@ def collection():
     return _collection
 
 
+async def close():
+    """Đóng AsyncMongoClient khi tắt server / kết thúc event loop để tránh lỗi GC của pymongo."""
+    global _collection
+    col, _collection = _collection, None
+    client = getattr(getattr(col, "database", None), "client", None)
+    if client is not None:
+        await client.close()
+
+
 def _owner(user_id):
     return user_id[:64] if user_id else None  # cung do dai voi session.key_for
 
@@ -32,14 +41,32 @@ async def ensure_indexes():
     await collection().create_index([("user_id", 1), ("updated_at", -1)])  # danh sach cua mot nguoi dung, moi nhat truoc
 
 
-async def add_turn(session_id, user_id, question, answer, intent):
+def _compact_sources(sources):
+    """Bo trung lap `payload['text']` vi moi source da co `text`, giu nguyen metadata phan nhanh."""
+    out = []
+    for s in sources:
+        payload = {k: v for k, v in (s.get("payload") or {}).items() if k != "text"}
+        out.append({
+            "source": s.get("source") or "",
+            "text": s.get("text") or "",
+            "score": s.get("score"),
+            "rerank_score": s.get("rerank_score"),
+            "payload": payload,
+        })
+    return out
+
+
+async def add_turn(session_id, user_id, question, answer, intent, sources=None):
     now = datetime.now(timezone.utc)
+    assistant_msg = {"role": "assistant", "content": answer, "intent": intent, "ts": now}
+    if sources:
+        assistant_msg["sources"] = _compact_sources(sources)
     await collection().update_one(
         {"_id": key_for(session_id, user_id)},
         {
             "$push": {"messages": {"$each": [
                 {"role": "user", "content": question, "ts": now},
-                {"role": "assistant", "content": answer, "intent": intent, "ts": now},
+                assistant_msg,
             ]}},
             "$set": {"updated_at": now},
             "$setOnInsert": {"user_id": _owner(user_id), "session_id": session_id, "created_at": now,

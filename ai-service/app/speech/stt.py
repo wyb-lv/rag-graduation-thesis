@@ -1,13 +1,65 @@
-"""Module STT (Speech-to-Text): kiểm tra bảo mật audio, lọc khoảng lặng VAD, Groq Whisper & sửa lỗi đồng âm học vụ HSU."""
+"""Module STT (Speech-to-Text): kiểm tra bảo mật audio, VAD lọc khoảng lặng, ElevenLabs Scribe v2 (fallback Groq Whisper) & sửa lỗi đồng âm HSU."""
 import io
+import logging
 import math
 import re
 import struct
+import threading
+import time
 import wave
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
 
 from .. import config as cfg, texts
 from ..llm.groq_client import get_client as get_groq_client
+
+log = logging.getLogger("uvicorn.error")
+
+_ELEVENLABS_STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
+_ELEVENLABS_COOLDOWN_S = 60.0
+_elevenlabs_stt_cooldown_until: float = 0.0
+_elevenlabs_client: Optional[httpx.Client] = None
+_client_lock = threading.Lock()
+
+_AUDIO_MIME_BY_EXT = {
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+}
+
+
+def _audio_mime(filename: str) -> str:
+    lower = (filename or "").lower()
+    for ext, mime in _AUDIO_MIME_BY_EXT.items():
+        if lower.endswith(ext):
+            return mime
+    return "application/octet-stream"
+
+
+def _get_elevenlabs_client() -> httpx.Client:
+    """Client HTTP dùng chung (Keep-Alive) cho ElevenLabs Scribe v2."""
+    global _elevenlabs_client
+    with _client_lock:
+        if _elevenlabs_client is None or _elevenlabs_client.is_closed:
+            _elevenlabs_client = httpx.Client(
+                timeout=httpx.Timeout(20.0, connect=4.0),
+                limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+            )
+        return _elevenlabs_client
+
+
+def close() -> None:
+    """Đóng client HTTP dùng chung của STT khi tắt server."""
+    global _elevenlabs_client
+    with _client_lock:
+        client, _elevenlabs_client = _elevenlabs_client, None
+    if client is not None and not client.is_closed:
+        client.close()
 
 
 class AudioTooLargeError(ValueError):
@@ -155,25 +207,21 @@ def preprocess_audio_vad(audio_bytes: bytes) -> Tuple[bytes, bool]:
         return audio_bytes, True
 
 
-def transcribe_speech(
-    audio_bytes: bytes,
-    filename: str = "audio.wav",
-) -> Dict[str, Any]:
-    """
-    Chuyển giọng nói thành văn bản (STT) qua 3 tầng:
-      1. Kiểm tra bảo mật & VAD lọc khoảng lặng, chặn nhiễu rỗng trước khi gọi API.
-      2. Groq Whisper kèm Domain Prompt từ vựng học vụ HSU.
-      3. Hậu xử lý ngữ âm (Phonetic Post-Correction).
-    """
-    validate_audio_bytes(audio_bytes, filename=filename)
+def _transcribe_elevenlabs(processed_bytes: bytes, filename: str) -> str:
+    """Chuyển giọng nói thành văn bản qua ElevenLabs Scribe v2."""
+    client = _get_elevenlabs_client()
+    resp = client.post(
+        _ELEVENLABS_STT_URL,
+        headers={"xi-api-key": cfg.ELEVENLABS_API_KEY},
+        files={"file": (filename, processed_bytes, _audio_mime(filename))},
+        data={"model_id": cfg.ELEVENLABS_STT_MODEL, "language_code": cfg.STT_LANGUAGE},
+    )
+    resp.raise_for_status()
+    return (resp.json().get("text") or "").strip()
 
-    processed_bytes, is_speech = preprocess_audio_vad(audio_bytes)
-    if not is_speech:
-        return {
-            "is_speech": False,
-            "text": "",
-        }
 
+def _transcribe_groq(processed_bytes: bytes, filename: str) -> str:
+    """Chuyển giọng nói thành văn bản qua Groq Whisper (kèm Domain Prompt HSU)."""
     client = get_groq_client()
     # get_groq_client() đặt max_retries=0 cho chat(); dùng with_options để bật retry riêng cho Whisper STT
     stt_client = client.with_options(max_retries=2, timeout=20.0) if hasattr(client, "with_options") else client
@@ -187,8 +235,54 @@ def transcribe_speech(
         response_format="json",
         temperature=0.0,
     )
+    return (getattr(transcription, "text", "") or "").strip()
 
-    raw_text = (getattr(transcription, "text", "") or "").strip()
+
+def transcribe_speech(
+    audio_bytes: bytes,
+    filename: str = "audio.wav",
+) -> Dict[str, Any]:
+    """
+    Chuyển giọng nói thành văn bản (STT) qua 3 tầng:
+      1. Kiểm tra bảo mật & VAD lọc khoảng lặng, chặn nhiễu rỗng trước khi gọi API.
+      2. ElevenLabs Scribe v2 (mặc định nếu có key) hoặc Groq Whisper fallback tự động.
+      3. Hậu xử lý ngữ âm (Phonetic Post-Correction).
+    """
+    global _elevenlabs_stt_cooldown_until
+
+    validate_audio_bytes(audio_bytes, filename=filename)
+
+    processed_bytes, is_speech = preprocess_audio_vad(audio_bytes)
+    if not is_speech:
+        return {
+            "is_speech": False,
+            "text": "",
+        }
+
+    raw_text: Optional[str] = None
+    if (
+        cfg.STT_PROVIDER == "elevenlabs"
+        and cfg.ELEVENLABS_API_KEY
+        and time.monotonic() >= _elevenlabs_stt_cooldown_until
+    ):
+        try:
+            raw_text = _transcribe_elevenlabs(processed_bytes, filename)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (401, 402, 429):
+                _elevenlabs_stt_cooldown_until = time.monotonic() + _ELEVENLABS_COOLDOWN_S
+            log.warning(
+                "ElevenLabs STT lỗi HTTP %d, fallback về Groq Whisper.",
+                e.response.status_code,
+            )
+        except Exception as e:
+            log.warning(
+                "ElevenLabs STT lỗi (%s), fallback về Groq Whisper.",
+                type(e).__name__,
+            )
+
+    if raw_text is None:
+        raw_text = _transcribe_groq(processed_bytes, filename)
+
     text = apply_phonetic_fix(raw_text)
 
     return {

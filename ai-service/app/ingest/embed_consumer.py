@@ -83,6 +83,7 @@ def _process_job(body: dict):
         kho=kho,
         hieu_luc_tu=hieu_luc_tu,
         hieu_luc_den=hieu_luc_den,
+        managed=True,
     )
 
 

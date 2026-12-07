@@ -182,13 +182,87 @@ def generate_answer(question, hits, history=None):
 
 def generate_answer_stream(question, hits, history=None, voice_mode: bool = False):
     """Generator các đoạn text của câu trả lời; hỗ trợ voice_mode cho cuộc gọi trực tiếp."""
-    return guard.vet_stream(groq_client.chat_stream(build_messages(question, hits, history, voice_mode=voice_mode)))
+    messages = build_messages(question, hits, history, voice_mode=voice_mode)
+    if voice_mode:
+        return guard.vet_stream(groq_client.chat_stream(messages, max_tokens=cfg.VOICE_MAX_TOKENS))
+    return guard.vet_stream(groq_client.chat_stream(messages))
 
 
-def find_hits(question, top_k=None, kho=None, reference_date=None, khoa=None, loai_van_ban=None):
+def _qdrant_hits(points):
+    return [
+        {
+            "id": p.id,
+            "source": p.payload.get("source"),
+            "text": p.payload["text"],
+            "payload": p.payload,
+            "retrieval_score": float(p.score),
+            "rerank_score": None,
+        }
+        for p in points
+    ]
+
+
+def _find_hits_voice(question, top_k=None, kho=None, reference_date=None, khoa=None, loai_van_ban=None, precomputed_dense=None):
+    """Fast-path cho cuoc goi thoai: 1x BGE-M3 + Dense Cosine Gate (loc lac de ~7ms) -> Hybrid RRF top-K, bo query_rewrite & CrossEncoder."""
+    limit = top_k or cfg.VOICE_TOP_K
+    dense_vec = precomputed_dense if precomputed_dense is not None else encoders.encode_texts([question])[0].tolist()
+    flt = build_filter(kho, reference_date, khoa, loai_van_ban)
+    ef = models.SearchParams(hnsw_ef=cfg.HNSW_EF)
+    qdrant = get_qdrant()
+
+    dense_res = qdrant.query_points(
+        cfg.QDRANT_COLLECTION,
+        query=dense_vec,
+        using=cfg.DENSE_VECTOR_NAME,
+        query_filter=flt,
+        limit=1,
+        with_payload=False,
+        search_params=ef,
+    )
+    if not dense_res.points or float(dense_res.points[0].score) < cfg.VOICE_DENSE_MIN_SCORE:
+        return []
+
+    legs = [("dense", dense_vec)]
+    if "bm25" in cfg.HYBRID_LEGS:
+        bm25_vec = bm25.bm25_query_vector(question)
+        if bm25_vec.indices:
+            legs.append(("bm25", bm25_vec))
+
+    if len(legs) == 1:
+        res = qdrant.query_points(
+            cfg.QDRANT_COLLECTION,
+            query=dense_vec,
+            using=cfg.DENSE_VECTOR_NAME,
+            query_filter=flt,
+            limit=limit,
+            with_payload=True,
+            search_params=ef,
+        )
+    else:
+        prefetch_k = max(limit, 8)
+        res = qdrant.query_points(
+            cfg.QDRANT_COLLECTION,
+            prefetch=[_leg_prefetch(leg, query, flt, ef, prefetch_k) for leg, query in legs],
+            query=models.FusionQuery(fusion=models.Fusion.RRF),
+            limit=limit,
+            with_payload=True,
+        )
+    return _qdrant_hits(res.points)
+
+
+def find_hits(question, top_k=None, kho=None, reference_date=None, khoa=None, loai_van_ban=None, *, voice_mode: bool = False, precomputed_dense=None):
     """Truy van hybrid + rerank + loc nguong (RERANK_MIN_SCORE): cac doan se dua vao LLM. Rong = cau hoi ngoai pham vi tai lieu.
-    Qwen viet lai `question` (query_rewrite.rewrite), dense + bm25 cua ca hai cau vao MOT lan RRF; rerank cham CA HAI cau (diem trung binh),
-    de cau viet lai dung tu chinh thuc cuu duoc cau hoi dung tu long."""
+    Khi `voice_mode=True` (chi /call/turn): dung Fast-Path Hybrid RRF + Dense Cosine Gate de giam do tre tu ~20s xuong ~0.2s."""
+    if voice_mode:
+        return _find_hits_voice(
+            question,
+            top_k=top_k,
+            kho=kho,
+            reference_date=reference_date,
+            khoa=khoa,
+            loai_van_ban=loai_van_ban,
+            precomputed_dense=precomputed_dense,
+        )
     top_k = top_k or cfg.TOP_K_RERANK
     alt = query_rewrite.rewrite(question)
     hits = retrieve(question, kho, reference_date, khoa=khoa, loai_van_ban=loai_van_ban, alt_question=alt)

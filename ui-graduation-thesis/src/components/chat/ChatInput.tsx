@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, type KeyboardEvent, type ChangeEvent } from 'react'
 import { SendButton } from './SendButton'
+import { WaveformIcon } from '@/components/icons'
+import { useChat } from '@/context/ChatContext'
 import { transcribeAudio } from '@/services/conversationService'
 
 interface ChatInputProps {
@@ -37,6 +39,7 @@ function getAudioDuration(file: File): Promise<number> {
 }
 
 export function ChatInput({ onSend, onSendVoice, position, disabled = false }: ChatInputProps) {
+  const { setActiveView } = useChat()
   const [value, setValue] = useState('')
   const [attachedAudio, setAttachedAudio] = useState<{ file: File; duration: number } | null>(null)
   const [isRecording, setIsRecording] = useState(false)
@@ -182,7 +185,8 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
           ? 'Đang suy nghĩ...'
           : 'Cứ hỏi nhé'
 
-  const canSend = !isBusy && !isRecording && (Boolean(attachedAudio) || Boolean(value.trim()))
+  const hasContent = Boolean(attachedAudio) || Boolean(value.trim())
+  const canSend = !isBusy && !isRecording && hasContent
 
   return (
     <div className={wrapperClass}>
@@ -292,7 +296,20 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
             )}
           </button>
 
-          <SendButton onClick={handleSend} disabled={!canSend} />
+          {hasContent ? (
+            <SendButton onClick={handleSend} disabled={!canSend} />
+          ) : (
+            <button
+              type="button"
+              aria-label="Gọi trực tiếp"
+              title="Gọi trực tiếp"
+              disabled={isBusy || isRecording}
+              onClick={() => setActiveView('call')}
+              className="w-[34px] h-[34px] bg-btn-primary-bg hover:bg-btn-primary-hover text-btn-primary-fg rounded-full flex items-center justify-center transition-colors ml-0.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <WaveformIcon className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </div>
