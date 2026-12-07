@@ -124,8 +124,8 @@
 {"pattern": "(\\d+(?:[.,]\\d+)?)\\s*%", "replace": "\\1 phần trăm"}
 # Doc diem so thap phan kieu 2.5 / 4.0 hoac 3,2 / 4,0
 {"pattern": "(\\d+)[.,](\\d+)\\s*/\\s*(\\d+)[.,](\\d+)", "replace": "\\1 chấm \\2 trên \\3 chấm \\4"}
-# Bo trich dan nguon file RAG trong ngoac vuong (vd: [QuyDinhHocBong.pdf, Dieu 1, Khoan 2])
-{"pattern": "\\[\\s*[^\\]]*?\\.(?:pdf|docx?|txt|xlsx?)[^\\]]*?\\]", "replace": "", "ignorecase": true}
+# Bo lien ket Markdown va trich dan nguon RAG trong ngoac vuong (vd: [Quy che dao tao Khoa 2026 tro di, Dieu 11] hoac [QuyDinhHocBong.pdf, Dieu 1])
+{"pattern": "\\[([^\\]]+)\\]\\([^)]+\\)", "replace": "\\1"}
+{"pattern": "\\[\\s*[^\\]]+\\s*\\]", "replace": ""}
 # Bo ky tu trang tri Markdown lam TTS doc ngac ngu
 {"pattern": "[*_`#>-]{2,}", "replace": " "}
-{"pattern": "\\[([^\\]]+)\\]\\([^)]+\\)", "replace": "\\1"}

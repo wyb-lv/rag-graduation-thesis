@@ -650,7 +650,11 @@ async def text_to_speech(payload: TTSRequest):
             return Response(content=b"", status_code=204)
 
         voice = payload.voice or cfg.TTS_VOICE
-        chunk_iter = tts.stream_speech_chunks(text=processed_text, voice=voice).__aiter__()
+        chunk_iter = tts.stream_speech_chunks(
+            text=processed_text,
+            voice=voice,
+            already_normalized=True,
+        ).__aiter__()
         first_chunk = b""
         async for chunk in chunk_iter:
             if chunk:
