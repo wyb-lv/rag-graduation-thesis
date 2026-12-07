@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { DocumentItem, OcrStatus } from '@/types'
 import {
+  deleteDocument,
   embedDocument,
   fetchDocuments,
   fetchDocumentText,
@@ -21,6 +22,7 @@ import {
   EyeIcon,
   RefreshIcon,
   SearchIcon,
+  TrashIcon,
   UploadIcon,
 } from '@/components/icons'
 import { ModalDialog, PaginationBar } from '@/components/ui/Primitives'
@@ -53,6 +55,12 @@ export function OcrDemoView() {
   const [loadingText, setLoadingText] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
 
+  // Delete Dialog state
+  const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [busyDocId, setBusyDocId] = useState<number | null>(null)
+
   const showNotice = (msg: string) => {
     setNotice(msg)
     window.setTimeout(() => setNotice(null), 3500)
@@ -75,7 +83,9 @@ export function OcrDemoView() {
     void loadDocuments()
   }, [])
 
-  // Tự động nạp văn bản trích xuất khi mở hộp thoại xem tài liệu
+  const previewDoc = documents.find((d) => d.id === previewDocId) ?? null
+
+  // Tự động nạp văn bản trích xuất khi mở hộp thoại xem tài liệu hoặc trạng thái OCR thay đổi
   useEffect(() => {
     if (previewDocId === null) return
     let cancelled = false
@@ -100,7 +110,7 @@ export function OcrDemoView() {
     return () => {
       cancelled = true
     }
-  }, [previewDocId])
+  }, [previewDocId, previewDoc?.ocrStatus])
 
   const filteredDocs = useMemo(() => {
     const keyword = searchTerm.trim().toLowerCase()
@@ -117,8 +127,6 @@ export function OcrDemoView() {
   const totalPages = Math.max(1, Math.ceil(filteredDocs.length / pageSize))
   const safePage = Math.min(page, totalPages - 1)
   const pagedDocs = filteredDocs.slice(safePage * pageSize, (safePage + 1) * pageSize)
-
-  const previewDoc = documents.find((d) => d.id === previewDocId) ?? null
 
   const closeUploadModal = () => {
     if (uploading) return
@@ -171,6 +179,8 @@ export function OcrDemoView() {
   }
 
   const handleRetry = async (id: number) => {
+    if (busyDocId === id) return
+    setBusyDocId(id)
     setError(null)
     try {
       await retryOcr(id)
@@ -178,10 +188,14 @@ export function OcrDemoView() {
       await loadDocuments()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể chạy lại OCR.')
+    } finally {
+      setBusyDocId(null)
     }
   }
 
   const handleEmbed = async (id: number) => {
+    if (busyDocId === id) return
+    setBusyDocId(id)
     setError(null)
     try {
       await embedDocument(id)
@@ -189,6 +203,8 @@ export function OcrDemoView() {
       await loadDocuments()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể nạp Vector AI.')
+    } finally {
+      setBusyDocId(null)
     }
   }
 
@@ -197,6 +213,25 @@ export function OcrDemoView() {
     void navigator.clipboard.writeText(previewText)
     setCopySuccess(true)
     window.setTimeout(() => setCopySuccess(false), 2000)
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await deleteDocument(deleteTarget.id)
+      if (previewDocId === deleteTarget.id) {
+        setPreviewDocId(null)
+      }
+      showNotice(`Đã xoá tài liệu "${deleteTarget.title}" và yêu cầu xoá vector AI.`)
+      setDeleteTarget(null)
+      await loadDocuments()
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Không thể xoá tài liệu.')
+    } finally {
+      setDeleting(false)
+    }
   }
 
   const renderStatusBadge = (status: OcrStatus) => {
@@ -391,6 +426,7 @@ export function OcrDemoView() {
                           {doc.ocrStatus === 'COMPLETED' && (
                             <button
                               type="button"
+                              disabled={busyDocId === doc.id}
                               onClick={() => void handleEmbed(doc.id)}
                               className="button button--secondary !min-h-[32px] !px-3 !py-1 !text-xs"
                             >
@@ -401,6 +437,7 @@ export function OcrDemoView() {
                           {doc.ocrStatus === 'FAILED' && (
                             <button
                               type="button"
+                              disabled={busyDocId === doc.id}
                               onClick={() => void handleRetry(doc.id)}
                               className="button button--secondary !min-h-[32px] !px-3 !py-1 !text-xs"
                             >
@@ -416,6 +453,19 @@ export function OcrDemoView() {
                             className="button row-action"
                           >
                             <EyeIcon />
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-label={`Xoá ${doc.title}`}
+                            title="Xoá tài liệu"
+                            onClick={() => {
+                              setDeleteError(null)
+                              setDeleteTarget(doc)
+                            }}
+                            className="button row-action row-action--danger"
+                          >
+                            <TrashIcon />
                           </button>
                         </div>
                       </td>
@@ -499,7 +549,6 @@ export function OcrDemoView() {
                 id={fileInputId}
                 type="file"
                 accept=".pdf,.docx,.png,.jpg,.jpeg"
-                required
                 disabled={uploading}
                 onChange={handleFileChange}
                 className="block w-full text-sm text-muted file:mr-3 file:py-2 file:px-4 file:rounded-full file:border file:border-stroke-strong file:text-xs file:font-semibold file:bg-elevated file:text-fg hover:file:bg-hover cursor-pointer"
@@ -544,6 +593,7 @@ export function OcrDemoView() {
               {previewDoc.ocrStatus === 'COMPLETED' && (
                 <button
                   type="button"
+                  disabled={busyDocId === previewDoc.id}
                   onClick={() => void handleEmbed(previewDoc.id)}
                   className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
                 >
@@ -553,6 +603,7 @@ export function OcrDemoView() {
               {previewDoc.ocrStatus === 'FAILED' && (
                 <button
                   type="button"
+                  disabled={busyDocId === previewDoc.id}
                   onClick={() => void handleRetry(previewDoc.id)}
                   className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
                 >
@@ -589,6 +640,48 @@ export function OcrDemoView() {
                 Chưa có văn bản trích xuất cho tài liệu này.
               </div>
             )}
+          </div>
+        </ModalDialog>
+      )}
+
+      {/* Dialog 3: Xác nhận xoá tài liệu */}
+      {deleteTarget && (
+        <ModalDialog
+          title="Xoá tài liệu?"
+          size="sm"
+          pending={deleting}
+          onClose={() => setDeleteTarget(null)}
+        >
+          {deleteError && (
+            <div role="alert" className="notice-banner notice-banner--error mb-4">
+              {deleteError}
+            </div>
+          )}
+
+          <p className="text-sm text-fg font-medium break-words">
+            {deleteTarget.title}
+          </p>
+          <p className="mt-2 text-sm text-muted leading-relaxed">
+            Tệp gốc, văn bản OCR và toàn bộ vector chỉ mục AI của tài liệu này sẽ bị xoá. Thao tác không thể hoàn tác.
+          </p>
+
+          <div className="flex justify-end gap-3 mt-7">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+              className="button button--secondary"
+            >
+              Huỷ
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="button !bg-red-600 hover:!bg-red-500 !text-white"
+            >
+              {deleting ? 'Đang xoá…' : 'Xoá tài liệu'}
+            </button>
           </div>
         </ModalDialog>
       )}

@@ -50,26 +50,37 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
   const inputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const micStreamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<BlobPart[]>([])
   const timerRef = useRef<number | null>(null)
+  const isMountedRef = useRef(true)
+  const isStartingMicRef = useRef(false)
 
   const isBusy = disabled || isTranscribing
 
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
+      isMountedRef.current = false
       if (timerRef.current) window.clearInterval(timerRef.current)
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.onstop = null
         mediaRecorderRef.current.stop()
       }
+      mediaRecorderRef.current = null
+      micStreamRef.current?.getTracks().forEach((t) => t.stop())
+      micStreamRef.current = null
     }
   }, [])
 
   // Luồng 2: Sau khi bấm kết thúc ghi âm -> gửi về /stt rồi điền vào ô Input
   const handleMicBlobToInput = async (blob: Blob, filename: string) => {
+    if (!isMountedRef.current) return
     setIsTranscribing(true)
     setErrorBanner(null)
     try {
       const res = await transcribeAudio(blob, filename)
+      if (!isMountedRef.current) return
       if (res.is_speech && res.text.trim()) {
         setValue((prev) => (prev.trim() ? `${prev.trim()} ${res.text.trim()}` : res.text.trim()))
         setTimeout(() => inputRef.current?.focus(), 40)
@@ -77,10 +88,13 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
         setErrorBanner('Không nhận diện được tiếng nói rõ ràng. Vui lòng thử nói lại.')
       }
     } catch (err) {
+      if (!isMountedRef.current) return
       const msg = err instanceof Error ? err.message : 'Lỗi chuyển giọng nói thành văn bản'
       setErrorBanner(msg)
     } finally {
-      setIsTranscribing(false)
+      if (isMountedRef.current) {
+        setIsTranscribing(false)
+      }
     }
   }
 
@@ -99,9 +113,17 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
       return
     }
 
+    if (isStartingMicRef.current) return
+    isStartingMicRef.current = true
+
     // Bắt đầu phiên ghi âm mới
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      micStreamRef.current = stream
       const recorder = new MediaRecorder(stream)
       chunksRef.current = []
 
@@ -111,10 +133,13 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
 
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop())
+        if (micStreamRef.current === stream) {
+          micStreamRef.current = null
+        }
         const mimeType = recorder.mimeType || 'audio/webm'
         const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm'
         const audioBlob = new Blob(chunksRef.current, { type: mimeType })
-        if (audioBlob.size > 0) {
+        if (audioBlob.size > 0 && isMountedRef.current) {
           void handleMicBlobToInput(audioBlob, `recording.${ext}`)
         }
       }
@@ -127,7 +152,11 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
         setRecordingSec((s) => s + 1)
       }, 1000)
     } catch {
-      setErrorBanner('Không thể truy cập Microphone. Hãy cấp quyền sử dụng Mic trên trình duyệt.')
+      if (isMountedRef.current) {
+        setErrorBanner('Không thể truy cập Microphone. Hãy cấp quyền sử dụng Mic trên trình duyệt.')
+      }
+    } finally {
+      isStartingMicRef.current = false
     }
   }
 

@@ -1,11 +1,15 @@
 import type { DocumentItem } from '@/types'
 import { authFetch } from '@/services/authService'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:9090'
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:9090').replace(/\/+$/, '')
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const res = await authFetch(`${API_BASE_URL}/api/documents${path}`, init)
-  if (!res.ok) throw new Error(`Yêu cầu thất bại (${res.status})`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    const msg = body.error || body.message || body.detail
+    throw new Error(typeof msg === 'string' && msg.trim() ? msg : `Yêu cầu thất bại (${res.status})`)
+  }
   return res
 }
 
@@ -76,4 +80,8 @@ export async function retryOcr(id: number): Promise<void> {
 
 export async function embedDocument(id: number): Promise<void> {
   await request(`/${id}/embed`, { method: 'POST' })
+}
+
+export async function deleteDocument(id: number): Promise<void> {
+  await request(`/${id}`, { method: 'DELETE' })
 }

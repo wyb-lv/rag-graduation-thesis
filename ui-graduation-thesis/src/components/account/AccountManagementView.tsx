@@ -129,6 +129,12 @@ export function AccountManagementView() {
     e.preventDefault()
     if (!dialog || (dialog.kind !== 'create' && dialog.kind !== 'edit')) return
 
+    const trimmedPassword = formData.password.trim()
+    if (trimmedPassword && (trimmedPassword.length < 8 || trimmedPassword.length > 72)) {
+      setModalError('Mật khẩu tạm phải từ 8 đến 72 ký tự (không tính khoảng trắng đầu/cuối).')
+      return
+    }
+
     setModalError(null)
     setSubmitting(true)
     try {
@@ -136,10 +142,11 @@ export function AccountManagementView() {
         const updatePayload: UpdateAccountInput = {
           email: formData.email.trim(),
           departmentId: formData.departmentId,
+          position: dialog.account.position ?? '',
           role: formData.role,
         }
-        if (formData.password.trim()) {
-          updatePayload.password = formData.password.trim()
+        if (trimmedPassword) {
+          updatePayload.password = trimmedPassword
         }
         await updateAccount(dialog.account.id, updatePayload)
         showSuccess(`Đã cập nhật tài khoản ${dialog.account.username}.`)
@@ -147,7 +154,7 @@ export function AccountManagementView() {
         const createPayload: CreateAccountInput = {
           username: formData.username.trim(),
           email: formData.email.trim(),
-          password: formData.password.trim() || '12345678',
+          password: trimmedPassword || '12345678',
           departmentId: formData.departmentId,
           role: formData.role,
         }
@@ -158,6 +165,9 @@ export function AccountManagementView() {
       await loadData()
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Thao tác không thành công.')
+      if (dialog.kind === 'edit') {
+        await loadData().catch(() => {})
+      }
     } finally {
       setSubmitting(false)
     }

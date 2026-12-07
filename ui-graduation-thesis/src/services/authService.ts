@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:9090'
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:9090').replace(/\/+$/, '')
 
 export interface LoginResponse {
   accessToken: string
@@ -69,44 +69,89 @@ export function getKhoa(): number | undefined {
   return n >= 1990 && n <= 2100 ? n : undefined
 }
 
-// Nhiều request cùng hết hạn thì chỉ refresh một lần (refresh token dùng lại sẽ bị thu hồi toàn bộ phiên)
+// Nhiều request cùng hết hạn thì chỉ refresh một lần (và khóa theo tab bằng Web Locks tránh reuse detection)
 let refreshing: Promise<boolean> | null = null
+let authEpoch = 0
 
-function refreshSession(): Promise<boolean> {
-  refreshing ??= (async () => {
-    const refreshToken = localStorage.getItem('refreshToken')
-    if (!refreshToken) return false
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      })
-      if (!res.ok) return false
-      const data = await res.json()
-      localStorage.setItem('accessToken', data.accessToken)
-      localStorage.setItem('refreshToken', data.refreshToken)
-      return true
-    } catch {
+export function bumpAuthEpoch(): void {
+  authEpoch += 1
+}
+
+async function runRefreshLocked(failedAccessToken: string, epoch: number): Promise<boolean> {
+  const currentAccess = localStorage.getItem('accessToken') ?? ''
+  if (currentAccess && currentAccess !== failedAccessToken && epoch === authEpoch) {
+    return true
+  }
+  const refreshToken = localStorage.getItem('refreshToken')
+  if (!refreshToken || epoch !== authEpoch) return false
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    })
+    if (!res.ok) return false
+    const data = await res.json()
+    if (epoch !== authEpoch || localStorage.getItem('refreshToken') !== refreshToken) {
       return false
     }
-  })().finally(() => {
-    refreshing = null
-  })
+    localStorage.setItem('accessToken', data.accessToken)
+    localStorage.setItem('refreshToken', data.refreshToken)
+    window.dispatchEvent(new CustomEvent('auth:refreshed', { detail: data.accessToken }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function refreshSession(failedAccessToken: string, epoch: number): Promise<boolean> {
+  if (!refreshing) {
+    const exec = () => runRefreshLocked(failedAccessToken, epoch)
+    const promise =
+      typeof navigator !== 'undefined' && navigator.locks?.request
+        ? navigator.locks.request('hsu-auth-refresh', exec)
+        : exec()
+    refreshing = promise.finally(() => {
+      refreshing = null
+    })
+  }
   return refreshing
+}
+
+/** Thu hồi refresh token & tăng token_version trên server (fire-and-forget để không chặn đăng xuất khi rớt mạng). */
+export function logoutApi(refreshToken: string | null): void {
+  if (!refreshToken) return
+  void fetch(`${API_BASE_URL}/api/auth/logout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
+  }).catch(() => {})
 }
 
 /** fetch kèm Bearer token; gặp 401 thì refresh một lần rồi gọi lại, vẫn 401 thì báo phiên hết hạn (auth:expired). */
 export async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const send = () =>
-    fetch(url, {
-      ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${localStorage.getItem('accessToken') ?? ''}` },
-    })
-  let res = await send()
+  const epoch = authEpoch
+  const send = () => {
+    const accessToken = localStorage.getItem('accessToken') ?? ''
+    return {
+      token: accessToken,
+      promise: fetch(url, {
+        ...init,
+        headers: { ...init.headers, Authorization: `Bearer ${accessToken}` },
+      }),
+    }
+  }
+  const first = send()
+  let res = await first.promise
   if (res.status === 401) {
-    if (await refreshSession()) res = await send()
-    if (res.status === 401) window.dispatchEvent(new Event('auth:expired'))
+    if (epoch !== authEpoch || init.signal?.aborted) return res
+    if (await refreshSession(first.token, epoch)) {
+      if (epoch !== authEpoch || init.signal?.aborted) return res
+      res = await send().promise
+    }
+    if (res.status === 401 && epoch === authEpoch) {
+      window.dispatchEvent(new Event('auth:expired'))
+    }
   }
   return res
 }

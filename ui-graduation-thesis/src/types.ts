@@ -51,6 +51,7 @@ export interface AccountItem {
   email: string
   departmentId: number
   departmentName?: string
+  position?: string
   role: UserRoleType
   isActive: boolean
   createdAt?: string
@@ -68,6 +69,7 @@ export interface CreateAccountInput {
 export interface UpdateAccountInput {
   email?: string
   departmentId?: number
+  position?: string
   role?: UserRoleType
   isActive?: boolean
   password?: string

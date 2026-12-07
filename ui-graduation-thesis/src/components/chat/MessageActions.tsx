@@ -104,16 +104,18 @@ export function MessageActions({ content = '' }: MessageActionsProps) {
         return
       }
 
-      const audio = await playAudioResponseStream(
+      let audio: HTMLAudioElement | null = null
+      audio = await playAudioResponseStream(
         res,
         {
-          onPlayStart: () => {
+          onPlayStart: (playingAudio) => {
+            audio = playingAudio
             if (!controller.signal.aborted) {
               setTtsState('playing')
             }
           },
           onEnded: () => {
-            if (audioRef.current === audio) {
+            if (audio && audioRef.current === audio) {
               audioRef.current = null
             }
             setTtsState('idle')
@@ -137,7 +139,9 @@ export function MessageActions({ content = '' }: MessageActionsProps) {
       if (!controller.signal.aborted) {
         console.error('[TTS Error]:', err)
       }
-      stopPlayback()
+      if (abortRef.current === controller) {
+        stopPlayback()
+      }
     }
   }
 

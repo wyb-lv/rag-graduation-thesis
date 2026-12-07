@@ -65,6 +65,11 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
 
   const stopPlaybackAndTimers = () => {
     clearTimers()
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.onstop = null
+      recorderRef.current.stop()
+    }
+    recorderRef.current = null
     abortRef.current?.abort()
     abortRef.current = null
     if (audioElRef.current) {
@@ -172,10 +177,12 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
       audioElRef.current = null
     }
 
-    const audio = await playAudioResponseStream(
+    let audio: HTMLAudioElement | null = null
+    audio = await playAudioResponseStream(
       res,
       {
         onPlayStart: (playingAudio) => {
+          audio = playingAudio
           if (!isMountedRef.current || signal?.aborted) {
             playingAudio.pause()
             playingAudio.src = ''
@@ -190,7 +197,7 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
             window.clearInterval(bargeInTimerRef.current)
             bargeInTimerRef.current = null
           }
-          if (audioElRef.current === audio) {
+          if (audio && audioElRef.current === audio) {
             audioElRef.current = null
           }
           if (isMountedRef.current && !signal?.aborted) {
@@ -283,6 +290,7 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
       }
     }
 
+    const listenStartedAt = Date.now()
     recorder.start()
 
     vadTimerRef.current = window.setInterval(() => {
@@ -295,6 +303,15 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
       setVolumeLevel(normalizedVol)
 
       const now = Date.now()
+      // Tránh buffer khoảng lặng trước khi nói vượt giới hạn 5MB (/call/turn -> 413)
+      if (!hasSpoken && now - listenStartedAt >= 20_000) {
+        if (recorder.state === 'recording') {
+          recorder.onstop = null
+          recorder.stop()
+        }
+        startListeningTurn(false)
+        return
+      }
       if (db > SPEECH_THRESHOLD_DB) {
         if (!hasSpoken) {
           hasSpoken = true
@@ -367,6 +384,7 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
           controller.signal
         )
       } catch {
+        cleanupAll()
         if (!cancelled && isMountedRef.current && !controller.signal.aborted) {
           setPhase('error')
         }
@@ -382,6 +400,26 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
       cleanupAll()
     }
   }, [])
+
+  const toggleMute = () => {
+    setIsMuted((prev) => {
+      const next = !prev
+      isMutedRef.current = next
+      micStreamRef.current?.getAudioTracks().forEach((t) => {
+        t.enabled = !next
+      })
+      const rec = recorderRef.current
+      if (rec) {
+        try {
+          if (next && rec.state === 'recording') rec.pause()
+          else if (!next && rec.state === 'paused') rec.resume()
+        } catch {
+          // Bỏ qua nếu trình duyệt không hỗ trợ pause/resume ở trạng thái hiện tại
+        }
+      }
+      return next
+    })
+  }
 
   const handleHangup = () => {
     cleanupAll()
@@ -449,7 +487,7 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
       <div className="flex items-center gap-6">
         <button
           type="button"
-          onClick={() => setIsMuted((m) => !m)}
+          onClick={toggleMute}
           title={isMuted ? 'Bật lại Mic' : 'Tạm tắt Mic'}
           className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
             isMuted

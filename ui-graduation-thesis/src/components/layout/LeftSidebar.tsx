@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { SidebarLeftIcon, SearchIcon, PencilIcon } from '@/components/icons'
 import { ChatHistoryList } from '@/components/sidebar/ChatHistoryList'
 import { UserProfile } from '@/components/sidebar/UserProfile'
@@ -16,6 +17,20 @@ export function LeftSidebar() {
     activeView,
     setActiveView,
   } = useChat()
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+  const visibleConversations = trimmedQuery
+    ? conversations.filter((c) => c.title.toLowerCase().includes(trimmedQuery))
+    : conversations
+
+  const toggleSearch = () => {
+    setSearchOpen((prev) => {
+      if (prev) setSearchQuery('')
+      return !prev
+    })
+  }
 
   return (
     <aside className="w-[260px] h-full flex flex-col justify-between bg-sidebar text-fg z-20 flex-shrink-0 select-none border-r border-stroke">
@@ -27,7 +42,12 @@ export function LeftSidebar() {
         <div className="flex items-center gap-0.5 text-muted">
           <button
             aria-label="Tìm kiếm"
-            className="w-9 h-9 flex items-center justify-center hover:text-fg rounded-lg hover:bg-hover transition-colors"
+            aria-expanded={searchOpen}
+            title="Tìm kiếm đoạn chat"
+            onClick={toggleSearch}
+            className={`w-9 h-9 flex items-center justify-center rounded-lg transition-colors ${
+              searchOpen ? 'bg-panel text-fg' : 'hover:text-fg hover:bg-hover'
+            }`}
             type="button"
           >
             <SearchIcon className="w-5 h-5" />
@@ -45,6 +65,20 @@ export function LeftSidebar() {
 
       {/* Main scroll list: Container px-2 (8px), pt-1.5 (6px) */}
       <div className="flex-1 flex flex-col min-h-0 overflow-y-auto no-scrollbar px-2 pt-1.5">
+        {searchOpen && (
+          <div className="mb-3 px-0.5">
+            <input
+              type="search"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm lịch sử chat…"
+              aria-label="Lọc lịch sử hội thoại"
+              className="w-full h-8 px-2.5 rounded-lg bg-surface border border-stroke text-[13px] text-fg placeholder:text-muted focus:outline-none focus:border-stroke-strong"
+            />
+          </div>
+        )}
+
         <div className="space-y-1 mb-5 text-[14px]">
           {/* Hàng 2: Đoạn chat mới - pl-2 (8px) + container 8px = đúng 16px (Tâm X = 26px) */}
           <button
@@ -105,7 +139,7 @@ export function LeftSidebar() {
 
         {/* Danh sách lịch sử chat */}
         <ChatHistoryList
-          conversations={conversations}
+          conversations={visibleConversations}
           activeId={activeView === 'chat' ? activeId : null}
           onSelect={selectConversation}
           onDelete={deleteConversation}

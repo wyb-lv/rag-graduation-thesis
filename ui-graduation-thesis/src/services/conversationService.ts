@@ -181,17 +181,27 @@ async function consumeSseResponse(res: Response, callbacks: StreamCallbacks): Pr
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
+      if (done) {
+        buffer += decoder.decode()
+        buffer = buffer.replace(/\r\n?/g, '\n')
+        break
+      }
 
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n')
-      const blocks = buffer.split('\n\n')
-      buffer = blocks.pop() ?? ''
+      buffer += decoder.decode(value, { stream: true })
+      const trailingCr = buffer.endsWith('\r')
+      const ready = (trailingCr ? buffer.slice(0, -1) : buffer).replace(/\r\n?/g, '\n')
+      const blocks = ready.split('\n\n')
+      buffer = (blocks.pop() ?? '') + (trailingCr ? '\r' : '')
 
       for (const block of blocks) {
         if (handleEvent(block)) return
       }
     }
-    if (buffer && handleEvent(buffer)) return
+    if (buffer) {
+      for (const block of buffer.split('\n\n')) {
+        if (block && handleEvent(block)) return
+      }
+    }
     throw new Error('Kết nối tới máy chủ bị ngắt trước khi trả lời xong.')
   } finally {
     reader.cancel().catch(() => {})
@@ -206,7 +216,8 @@ export async function askQuestionStream(
   question: string,
   callbacks: StreamCallbacks,
   top_k?: number,
-  sessionId?: string
+  sessionId?: string,
+  signal?: AbortSignal
 ): Promise<void> {
   const { onSources, onDelta } = callbacks
   const url = buildAiUrl('/ask/stream')
@@ -216,6 +227,7 @@ export async function askQuestionStream(
     res = await authFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      signal,
       body: JSON.stringify({
         question,
         khoa: getKhoa(),
@@ -224,6 +236,7 @@ export async function askQuestionStream(
       }),
     })
   } catch (err: unknown) {
+    if (signal?.aborted) throw err
     // Chỉ lỗi mạng (backend chưa chạy) mới dùng bản mô phỏng; lỗi khác phải báo cho người dùng
     if (!(err instanceof TypeError)) throw err
     console.warn(`[ChatHSU SSE] Không thể kết nối tới ${url}:`, err)
@@ -533,6 +546,14 @@ export async function transcribeAudio(audio: Blob | File, filename = 'recording.
   return res.json()
 }
 
+function capTtsText(raw: string, maxLen = 4000): string {
+  const trimmed = raw.trim()
+  if (trimmed.length <= maxLen) return trimmed
+  const slice = trimmed.slice(0, maxLen)
+  const boundary = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('\n'), slice.lastIndexOf(' '))
+  return (boundary > maxLen * 0.5 ? slice.slice(0, boundary) : slice).trim()
+}
+
 /**
  * Luồng 3: Gọi POST /tts và trả về `Response` để caller có thể phát trực tiếp theo luồng (hoặc `null` nếu 204).
  */
@@ -540,22 +561,13 @@ export async function synthesizeSpeechResponse(text: string, signal?: AbortSigna
   const res = await authFetch(buildAiUrl('/tts'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text: capTtsText(text) }),
     signal,
   })
 
   if (res.status === 204) return null
   await assertOk(res, 'Lỗi tổng hợp giọng nói')
   return res
-}
-
-/**
- * Luồng 3 (tương thích ngược): Đọc nội dung câu trả lời của AI qua POST /tts (trả về MP3 Blob).
- */
-export async function synthesizeSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
-  const res = await synthesizeSpeechResponse(text, signal)
-  if (!res) throw new Error('Không có nội dung văn bản để đọc.')
-  return res.blob()
 }
 
 /**
