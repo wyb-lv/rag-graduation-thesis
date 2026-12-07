@@ -55,6 +55,7 @@ def normalize_academic_text(text: str) -> str:
     for pattern, replacement in ACADEMIC_TTS_RULES:
         cleaned = pattern.sub(replacement, cleaned)
     cleaned = re.sub(r"[#*`_~]+", "", cleaned)
+    cleaned = re.sub(r"\s+([.,;:!?])", r"\1", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -258,6 +259,7 @@ async def stream_speech_chunks(
     text: str,
     voice: str = cfg.TTS_VOICE,
     rate: str = cfg.TTS_RATE,
+    already_normalized: bool = False,
 ) -> AsyncIterator[bytes]:
     """
     Stream âm thanh MP3 độ trễ thấp từ server:
@@ -265,7 +267,7 @@ async def stream_speech_chunks(
       2. Ngay khi câu đầu tiên phát ra byte đầu tiên, câu tiếp theo được prefetch song song ở nền.
       3. Các câu đã đọc được lưu vào LRU cache để phản hồi tức thì (0ms) nếu gặp lại.
     """
-    cleaned_text = normalize_academic_text(text)
+    cleaned_text = text if already_normalized else normalize_academic_text(text)
     if not is_speakable_text(cleaned_text):
         return
 

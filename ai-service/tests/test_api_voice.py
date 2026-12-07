@@ -26,7 +26,8 @@ def test_health_endpoint():
 
 
 def test_tts_endpoint_returns_audio_mpeg(monkeypatch):
-    async def fake_stream_speech_chunks(text: str, voice: str = "", rate: str = ""):
+    async def fake_stream_speech_chunks(text: str, voice: str = "", rate: str = "", already_normalized: bool = False):
+        assert already_normalized is True
         assert "Quyết định Đại học Hoa Sen" in text
         yield b"ID3-FAKE-MP3-BYTES"
 
