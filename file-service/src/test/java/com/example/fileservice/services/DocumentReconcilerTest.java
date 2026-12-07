@@ -98,4 +98,16 @@ class DocumentReconcilerTest {
         verify(storage, never()).listObjectNames();
         verify(embedJobs, never()).publishPrune(any());
     }
+
+    @Test
+    void refreshesKeepIdsAfterStorageScanSoConcurrentUploadIsNeverPruned() {
+        when(documents.findAllBy())
+                .thenReturn(List.of(doc(1, "a.pdf")))
+                .thenReturn(List.of(doc(1, "a.pdf"), doc(2, "new.pdf")));
+        when(storage.listObjectNames()).thenReturn(Set.of("a.pdf"));
+
+        reconciler.reconcile();
+
+        verify(embedJobs).publishPrune(List.of(1L, 2L));
+    }
 }

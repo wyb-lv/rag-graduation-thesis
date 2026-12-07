@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequiredArgsConstructor
@@ -40,6 +41,11 @@ public class DocumentController {
 
     private static ResponseEntity<Map<String, String>> failure(Exception e) {
         return failure("Lỗi: " + e.getMessage());
+    }
+
+    @GetMapping("/health")
+    public Map<String, String> health() {
+        return Map.of("status", "ok");
     }
 
     @GetMapping("/api/documents")
@@ -76,17 +82,30 @@ public class DocumentController {
     public ResponseEntity<Resource> downloadFile(@PathVariable Long id) {
         try {
             Document doc = documentService.getDocumentById(id);
+            // Tên có dấu tiếng Việt phải mã hóa (RFC 5987), nếu không Tomcat bỏ mất cả header; content_type NULL/lỗi dùng octet-stream
+            MediaType type = parseMediaType(doc.getContentType());
+            String disposition = ContentDisposition.attachment()
+                    .filename(doc.getOriginalFileName(), StandardCharsets.UTF_8)
+                    .build()
+                    .toString();
+            long fileSize = Objects.requireNonNull(doc.getFileSize(), "fileSize");
             Resource resource = documentService.loadFileAsResource(doc.getStoredFileName());
-            // Tên có dấu tiếng Việt phải mã hóa (RFC 5987), nếu không Tomcat bỏ mất cả header; content_type NULL (tài liệu cũ) thì dùng octet-stream
-            MediaType type = doc.getContentType() == null ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(doc.getContentType());
             return ResponseEntity.ok()
                     .contentType(type)
-                    .contentLength(doc.getFileSize())
-                    .header(HttpHeaders.CONTENT_DISPOSITION,
-                            ContentDisposition.attachment().filename(doc.getOriginalFileName(), StandardCharsets.UTF_8).build().toString())
+                    .contentLength(fileSize)
+                    .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                     .body(resource);
         } catch (Exception e) {
             return ResponseEntity.notFound().build();
+        }
+    }
+
+    private static MediaType parseMediaType(String raw) {
+        if (raw == null || raw.isBlank()) return MediaType.APPLICATION_OCTET_STREAM;
+        try {
+            return MediaType.parseMediaType(raw);
+        } catch (IllegalArgumentException e) {
+            return MediaType.APPLICATION_OCTET_STREAM;
         }
     }
 

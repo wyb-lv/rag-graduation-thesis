@@ -56,12 +56,17 @@ public class AuthService {
 
     @Transactional
     public void logout(RefreshTokenRequest req) {
+        if (req == null || req.refreshToken() == null || req.refreshToken().isBlank()) {
+            return;
+        }
         String tokenHash = hashSha256(req.refreshToken());
 
-        refreshTokenRepository.findByTokenHash(tokenHash).ifPresent(token -> {
-            token.setRevokedAt(Instant.now());
-            refreshTokenRepository.save(token);
-            accounts.bumpTokenVersion(token.getUserId());
+        refreshTokenRepository.findByTokenHashForUpdate(tokenHash).ifPresent(token -> {
+            if (!token.isRevoked() && !token.isExpired()) {
+                token.setRevokedAt(Instant.now());
+                refreshTokenRepository.save(token);
+                accounts.bumpTokenVersion(token.getUserId());
+            }
         });
     }
 
@@ -72,16 +77,19 @@ public class AuthService {
         }
 
         String tokenHash = hashSha256(req.refreshToken());
-        RefreshToken oldToken = refreshTokenRepository.findByTokenHash(tokenHash)
+        RefreshToken oldToken = refreshTokenRepository.findByTokenHashForUpdate(tokenHash)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid!"));
-        if (oldToken.isRevoked() || oldToken.getReplacedBy() != null) {
-            accounts.bumpTokenVersion(oldToken.getUserId());
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                    "Security warning: Token has been used. All login session has been revoked!");
-        }
-
         if (oldToken.isExpired()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token has expired, please login again!");
+        }
+
+        if (oldToken.isRevoked() || oldToken.getReplacedBy() != null) {
+            // Chỉ thu hồi toàn bộ phiên nếu token cũ vẫn thuộc tokenVersion hiện tại (tránh DoS từ token đã thu hồi ở phiên trước)
+            accounts.find(oldToken.getUserId())
+                    .filter(u -> u.getTokenVersion() == oldToken.getTokenVersion())
+                    .ifPresent(u -> accounts.bumpTokenVersion(u.getId()));
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                    "Security warning: Token has been used. All login session has been revoked!");
         }
 
         AccountInfo user = accounts.find(oldToken.getUserId())

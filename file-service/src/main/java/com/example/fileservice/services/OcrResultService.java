@@ -27,46 +27,33 @@ public class OcrResultService {
 
     /** ai-service nhận job. RabbitMQ giao ít nhất một lần nên job trùng của tài liệu đã xong trả DUPLICATE để ai-service bỏ qua. */
     public Outcome start(Long documentId) {
+        if (documentRepository.markProcessing(documentId) > 0) {
+            return Outcome.RECORDED;
+        }
         Optional<Document> found = documentRepository.findById(documentId);
         if (found.isEmpty()) return Outcome.NOT_FOUND;
-        Document doc = found.get();
-        if (doc.getOcrStatus() == OcrStatus.COMPLETED || doc.getOcrStatus() == OcrStatus.FAILED) {
-            log.info("Bỏ qua job OCR trùng của tài liệu {} (đã {})", documentId, doc.getOcrStatus());
-            return Outcome.DUPLICATE;
-        }
-        doc.setOcrStatus(OcrStatus.PROCESSING);
-        doc.setOcrError(null);
-        documentRepository.save(doc);
-        return Outcome.RECORDED;
+        log.info("Bỏ qua job OCR trùng của tài liệu {} (đã {})", documentId, found.get().getOcrStatus());
+        return Outcome.DUPLICATE;
     }
 
-    /** OCR xong: lưu văn bản, rồi báo ai-service embed vào Qdrant (nếu có chữ). */
+    /** OCR xong: cập nhật nguyên tử (không hồi sinh dòng đã xóa), rồi báo ai-service embed vào Qdrant (nếu có chữ). */
     public Outcome complete(Long documentId, String text) {
-        // Tải lại vì tài liệu có thể đã bị xóa trong lúc OCR
         Optional<Document> found = documentRepository.findById(documentId);
         if (found.isEmpty()) return Outcome.NOT_FOUND;
-        Document doc = found.get();
-        doc.setOcrStatus(OcrStatus.COMPLETED);
-        doc.setExtractedText(text);
-        doc.setOcrError(null);
-        doc.setOcrCompletedAt(LocalDateTime.now());
-        documentRepository.save(doc);
+        if (documentRepository.markCompleted(documentId, text, LocalDateTime.now()) == 0) {
+            return Outcome.NOT_FOUND;
+        }
         if (text != null && !text.isBlank()) {
-            embedJobPublisher.publish(doc.getId(), doc.getTitle());
+            embedJobPublisher.publish(documentId, found.get().getTitle());
         }
         return Outcome.RECORDED;
     }
 
     /** OCR lỗi vĩnh viễn (file hỏng...) hoặc job bị chuyển vào dead-letter queue. Không ghi đè tài liệu đã COMPLETED. */
     public Outcome fail(Long documentId, String reason) {
-        Optional<Document> found = documentRepository.findById(documentId);
-        if (found.isEmpty()) return Outcome.NOT_FOUND;
-        Document doc = found.get();
-        if (doc.getOcrStatus() == OcrStatus.COMPLETED) return Outcome.RECORDED;
-        doc.setOcrStatus(OcrStatus.FAILED);
-        doc.setOcrError(reason);
-        doc.setOcrCompletedAt(LocalDateTime.now());
-        documentRepository.save(doc);
-        return Outcome.RECORDED;
+        if (documentRepository.markFailed(documentId, reason, LocalDateTime.now()) > 0) {
+            return Outcome.RECORDED;
+        }
+        return documentRepository.existsById(documentId) ? Outcome.RECORDED : Outcome.NOT_FOUND;
     }
 }

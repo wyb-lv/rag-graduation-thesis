@@ -22,6 +22,10 @@ public class OcrJobListener {
     // Job bị bỏ cuộc: đánh dấu FAILED để không kẹt PENDING/PROCESSING, người dùng chạy lại qua POST /ocr
     @RabbitListener(queues = OCR_DEAD_QUEUE, containerFactory = "deadLetterListenerContainerFactory")
     public void onDeadJob(OcrJobMessage job) {
+        if (job == null || job.documentId() == null) {
+            log.error("Bỏ qua message dead-letter OCR không hợp lệ: {}", job);
+            return;
+        }
         log.error("Job OCR của tài liệu {} bị chuyển vào dead-letter queue", job.documentId());
         ocrResultService.fail(job.documentId(), "Không xử lý được sau nhiều lần thử, vui lòng chạy lại OCR");
     }

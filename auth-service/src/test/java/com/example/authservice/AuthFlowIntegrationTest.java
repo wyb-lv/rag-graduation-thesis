@@ -198,6 +198,34 @@ class AuthFlowIntegrationTest {
     }
 
     @Test
+    void logout_withNullOrBlankToken_returns200WithoutError() throws Exception {
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"  \"}"))
+                .andExpect(status().isOk());
+        verify(accounts, never()).bumpTokenVersion(anyLong());
+    }
+
+    @Test
+    void replayRevokedOrRepeatedLogoutDoesNotBumpNewSession() throws Exception {
+        String[] s1 = loginAsBob();
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"%s\"}".formatted(s1[1]))).andExpect(status().isOk());
+
+        // Đăng nhập phiên mới (tokenVersion = 1)
+        String[] s2 = loginAsBob();
+        assertThat(validate(s2[0]).getIsValid()).isTrue();
+
+        // Gọi lại logout hoặc refresh bằng token đã thu hồi từ phiên trước không làm văng s2
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"%s\"}".formatted(s1[1]))).andExpect(status().isOk());
+        refresh(s1[1]).andExpect(status().isUnauthorized());
+        verify(accounts, times(1)).bumpTokenVersion(7L);
+        assertThat(validate(s2[0]).getIsValid()).isTrue();
+    }
+
+    @Test
     void refresh_unknownOrBlankToken() throws Exception {
         refresh("not-a-real-token").andExpect(status().isUnauthorized());
         refresh("").andExpect(status().isBadRequest());

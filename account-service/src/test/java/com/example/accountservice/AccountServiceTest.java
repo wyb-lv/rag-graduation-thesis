@@ -108,15 +108,16 @@ class AccountServiceTest {
     void update_changesFieldsButNotUsername() {
         var user = existing(2);
         when(users.findById(2L)).thenReturn(Optional.of(user));
-        when(users.saveAndFlush(user)).thenReturn(user);
+        when(users.updateProfile(2L, "new@hsu.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN)).thenReturn(1);
 
-        var res = service.update(2, new UpdateAccountRequest("new@hsu.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN));
+        var res = service.update(2, new UpdateAccountRequest("New@HSU.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN), 1L);
 
         assertThat(res.username()).isEqualTo("bob");
         assertThat(res.email()).isEqualTo("new@hsu.edu.vn");
         assertThat(res.departmentId()).isEqualTo(9L);
         assertThat(res.position()).isEqualTo("Trưởng khoa");
         assertThat(res.role()).isEqualTo(UserRole.ADMIN);
+        verify(users, never()).saveAndFlush(any());
     }
 
     @Test
@@ -132,11 +133,24 @@ class AccountServiceTest {
     void update_sameEmailIgnoringCase_skipsTheUniquenessQuery() {
         var user = existing(2);
         when(users.findById(2L)).thenReturn(Optional.of(user));
-        when(users.saveAndFlush(user)).thenReturn(user);
+        when(users.updateProfile(2L, "bob@hsu.edu.vn", 1L, null, UserRole.USER)).thenReturn(1);
 
         service.update(2, new UpdateAccountRequest("BOB@hsu.edu.vn", 1L, null, UserRole.USER));
 
         verify(users, never()).existsByEmailIgnoreCaseAndIdNot(any(), anyLong());
+    }
+
+    @Test
+    void update_selfDemotion_400_andLastAdminDemotion_400() {
+        var admin = User.builder().id(1L).username("admin").email("admin@hsu.edu.vn").passwordHash("h")
+                .departmentId(1L).role(UserRole.ADMIN).isActive(true).build();
+        when(users.findById(1L)).thenReturn(Optional.of(admin));
+        assertThatThrownBy(() -> service.update(1L, new UpdateAccountRequest("admin@hsu.edu.vn", 1L, null, UserRole.USER), 1L))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+
+        when(users.countByRoleAndIsActiveTrue(UserRole.ADMIN)).thenReturn(1L);
+        assertThatThrownBy(() -> service.update(1L, new UpdateAccountRequest("admin@hsu.edu.vn", 1L, null, UserRole.USER), 99L))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
     }
 
     @Test
@@ -151,7 +165,7 @@ class AccountServiceTest {
     void deactivate_bumpsTokenVersion() {
         var user = existing(2);
         when(users.findById(2L)).thenReturn(Optional.of(user));
-        when(users.saveAndFlush(user)).thenReturn(user);
+        when(users.updateActiveAndBumpTokenVersion(2L, false)).thenReturn(1);
 
         var res = service.setActive(2, false, 1);
 
@@ -164,7 +178,7 @@ class AccountServiceTest {
         var user = existing(2);
         user.setActive(false);
         when(users.findById(2L)).thenReturn(Optional.of(user));
-        when(users.saveAndFlush(user)).thenReturn(user);
+        when(users.updateActiveAndBumpTokenVersion(2L, true)).thenReturn(1);
 
         var res = service.setActive(2, true, 1);
 
@@ -176,6 +190,18 @@ class AccountServiceTest {
     void deactivate_self_400AndNothingChanges() {
         assertThatThrownBy(() -> service.setActive(1, false, 1)).satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
         verify(users, never()).saveAndFlush(any());
+        verify(users, never()).updateActiveAndBumpTokenVersion(anyLong(), anyBoolean());
+    }
+
+    @Test
+    void deactivate_lastActiveAdmin_400() {
+        var admin = User.builder().id(2L).username("admin2").email("a2@hsu.edu.vn").passwordHash("h")
+                .departmentId(1L).role(UserRole.ADMIN).isActive(true).build();
+        when(users.findById(2L)).thenReturn(Optional.of(admin));
+        when(users.countByRoleAndIsActiveTrue(UserRole.ADMIN)).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.setActive(2L, false, 1L)).satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+        verify(users, never()).updateActiveAndBumpTokenVersion(anyLong(), anyBoolean());
     }
 
     @Test

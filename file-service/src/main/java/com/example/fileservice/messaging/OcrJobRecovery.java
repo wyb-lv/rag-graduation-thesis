@@ -8,9 +8,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
-/** Gửi lại tài liệu chưa vào được hàng đợi OCR (RabbitMQ lỗi lúc upload, hoặc bản ghi cũ trước khi có RabbitMQ). */
+/** Gửi lại tài liệu PENDING chưa vào hàng đợi OCR (hoặc bị kẹt queued >10 phút do crash trước khi publish). */
 @Slf4j
 @Component
 @EnableScheduling
@@ -22,8 +23,10 @@ public class OcrJobRecovery {
 
     @Scheduled(initialDelayString = "${ocr.recovery-initial-delay}", fixedDelayString = "${ocr.recovery-interval}")
     public void republishUnqueued() {
-        List<Long> ids = documentRepository.findIdsNotQueued(List.of(OcrStatus.PENDING, OcrStatus.PROCESSING));
+        LocalDateTime staleBefore = LocalDateTime.now().minusMinutes(10);
+        List<Long> ids = documentRepository.findIdsPendingForRecovery(staleBefore);
         for (Long id : ids) {
+            documentRepository.clearStaleQueued(id, staleBefore);
             // Broker còn lỗi thì dừng, đợi lượt sau
             if (!publisher.publish(id)) return;
             log.info("Đã đưa lại tài liệu {} vào hàng đợi OCR", id);

@@ -39,25 +39,26 @@ class OcrResultServiceTest {
 
     @Test
     void startMarksProcessingAndClearsOldError() {
-        Document doc = document(OcrStatus.PENDING);
+        document(OcrStatus.PENDING);
+        when(repository.markProcessing(7L)).thenReturn(1);
         assertEquals(Outcome.RECORDED, service.start(7L));
-        assertEquals(OcrStatus.PROCESSING, doc.getOcrStatus());
-        assertNull(doc.getOcrError());
-        verify(repository).save(doc);
+        verify(repository).markProcessing(7L);
     }
 
     @Test
     void startOfAFinishedDocumentIsADuplicateJob() {
         for (OcrStatus done : new OcrStatus[]{OcrStatus.COMPLETED, OcrStatus.FAILED}) {
-            Document doc = document(done);
+            document(done);
+            when(repository.markProcessing(7L)).thenReturn(0);
             assertEquals(Outcome.DUPLICATE, service.start(7L));
-            assertEquals(done, doc.getOcrStatus());
         }
         verify(repository, never()).save(any());
     }
 
     @Test
     void unknownDocumentIsNotFoundForEveryResult() {
+        when(repository.markProcessing(anyLong())).thenReturn(0);
+        when(repository.existsById(anyLong())).thenReturn(false);
         when(repository.findById(anyLong())).thenReturn(Optional.empty());
         assertEquals(Outcome.NOT_FOUND, service.start(1L));
         assertEquals(Outcome.NOT_FOUND, service.complete(1L, "x"));
@@ -66,30 +67,33 @@ class OcrResultServiceTest {
 
     @Test
     void completeStoresTextAndQueuesEmbedOnlyWhenThereIsText() {
-        Document doc = document(OcrStatus.PROCESSING);
+        document(OcrStatus.PROCESSING);
+        when(repository.markCompleted(eq(7L), eq("Điều 1. Phạm vi"), any())).thenReturn(1);
         assertEquals(Outcome.RECORDED, service.complete(7L, "Điều 1. Phạm vi"));
-        assertEquals(OcrStatus.COMPLETED, doc.getOcrStatus());
-        assertEquals("Điều 1. Phạm vi", doc.getExtractedText());
-        assertNull(doc.getOcrError());
-        assertNotNull(doc.getOcrCompletedAt());
         verify(embed).publish(7L, "Quy chế");
 
-        document(OcrStatus.PROCESSING);
+        when(repository.markCompleted(eq(7L), eq("  "), any())).thenReturn(1);
         service.complete(7L, "  ");
         verify(embed, times(1)).publish(eq(7L), any());
     }
 
     @Test
-    void failRecordsReasonButNeverOverwritesACompletedDocument() {
-        Document doc = document(OcrStatus.PROCESSING);
-        service.fail(7L, "File hỏng");
-        assertEquals(OcrStatus.FAILED, doc.getOcrStatus());
-        assertEquals("File hỏng", doc.getOcrError());
+    void completeDoesNotPublishEmbedWhenDocumentDeletedConcurrently() {
+        document(OcrStatus.PROCESSING);
+        when(repository.markCompleted(eq(7L), eq("text"), any())).thenReturn(0);
+        assertEquals(Outcome.NOT_FOUND, service.complete(7L, "text"));
+        verify(embed, never()).publish(anyLong(), any());
+    }
 
-        Document done = document(OcrStatus.COMPLETED);
-        done.setOcrError(null);
-        service.fail(7L, "job trễ");
-        assertEquals(OcrStatus.COMPLETED, done.getOcrStatus());
-        assertNull(done.getOcrError());
+    @Test
+    void failRecordsReasonButNeverOverwritesACompletedDocument() {
+        document(OcrStatus.PROCESSING);
+        when(repository.markFailed(eq(7L), eq("File hỏng"), any())).thenReturn(1);
+        assertEquals(Outcome.RECORDED, service.fail(7L, "File hỏng"));
+
+        document(OcrStatus.COMPLETED);
+        when(repository.markFailed(eq(7L), eq("job trễ"), any())).thenReturn(0);
+        when(repository.existsById(7L)).thenReturn(true);
+        assertEquals(Outcome.RECORDED, service.fail(7L, "job trễ"));
     }
 }

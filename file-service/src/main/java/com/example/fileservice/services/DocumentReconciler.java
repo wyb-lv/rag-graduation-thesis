@@ -62,7 +62,11 @@ public class DocumentReconciler {
             }
         }
 
-        List<Long> keepIds = all.stream().map(StoredFile::getId).filter(id -> !removed.contains(id)).toList();
+        // Đọc lại danh sách mới nhất từ DB trước khi prune để không xóa nhầm vector tài liệu vừa upload/embed song song
+        List<Long> keepIds = documents.findAllBy().stream()
+                .map(StoredFile::getId)
+                .filter(id -> !removed.contains(id))
+                .toList();
         if (!keepIds.isEmpty()) {
             embedJobs.publishPrune(keepIds);
         }

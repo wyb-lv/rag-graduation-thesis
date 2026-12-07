@@ -41,7 +41,10 @@ public class DocumentService {
     }
 
     public Document storeFile(MultipartFile file, String title) throws Exception {
-        String originalFileName = StringUtils.cleanPath(Objects.requireNonNull(file.getOriginalFilename()));
+        if (file == null || file.isEmpty()) {
+            throw new Exception("Tệp tài liệu rỗng!");
+        }
+        String originalFileName = sanitizeFileName(file.getOriginalFilename());
 
         if (!isSupported(originalFileName)) {
             throw new Exception("Chỉ hỗ trợ định dạng PDF, DOCX và ảnh (PNG, JPG, TIFF, BMP)!");
@@ -53,7 +56,7 @@ public class DocumentService {
         }
 
         Document doc = new Document();
-        doc.setTitle(title.isEmpty() ? originalFileName : title);
+        doc.setTitle(title.isEmpty() ? originalFileName : (title.length() > 255 ? title.substring(0, 255) : title));
         doc.setOriginalFileName(originalFileName);
         doc.setStoredFileName(storedFileName);
         doc.setContentType(file.getContentType());
@@ -77,6 +80,24 @@ public class DocumentService {
         return doc;
     }
 
+    static String sanitizeFileName(String rawName) throws Exception {
+        String cleaned = StringUtils.cleanPath(Objects.requireNonNull(rawName, "Thiếu tên tệp"));
+        int slash = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
+        String base = slash >= 0 ? cleaned.substring(slash + 1) : cleaned;
+        base = base.replaceAll("[\\p{Cntrl};]+", "_").trim();
+        if (base.isEmpty() || base.equals(".") || base.equals("..")) {
+            throw new Exception("Tên tệp không hợp lệ!");
+        }
+        // Giữ phần mở rộng và giới hạn <= 200 ký tự để UUID + "_" + tên <= 255 ký tự (VARCHAR(255))
+        if (base.length() > 200) {
+            int dot = base.lastIndexOf('.');
+            String ext = dot > 0 ? base.substring(dot) : "";
+            String stem = base.substring(0, Math.max(1, 200 - ext.length()));
+            base = stem + ext;
+        }
+        return base;
+    }
+
     private static boolean isSupported(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return dot >= 0 && SUPPORTED_EXTENSIONS.contains(fileName.substring(dot + 1).toLowerCase(Locale.ROOT));
@@ -84,12 +105,10 @@ public class DocumentService {
 
     public void reprocessOcr(Long id) throws Exception {
         Document doc = getDocumentById(id);
-        if (doc.getOcrStatus() == OcrStatus.PENDING || doc.getOcrStatus() == OcrStatus.PROCESSING) {
+        LocalDateTime staleBefore = LocalDateTime.now().minusMinutes(30);
+        if (documentRepository.resetForReprocess(doc.getId(), staleBefore) == 0) {
             throw new Exception("Tài liệu đang được xử lý OCR");
         }
-        doc.setOcrStatus(OcrStatus.PENDING);
-        doc.setOcrQueuedAt(null);
-        documentRepository.save(doc);
         ocrJobPublisher.publish(doc.getId());
     }
 

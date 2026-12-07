@@ -42,11 +42,13 @@ public class AccountController {
     }
 
     @Operation(summary = "Sửa email, đơn vị, chức vụ, role (username không đổi được)")
+    @ApiResponse(responseCode = "400", description = "Không thể tự hạ quyền hoặc hạ quyền admin cuối cùng", content = @Content)
     @ApiResponse(responseCode = "404", description = "Không có tài khoản", content = @Content)
     @ApiResponse(responseCode = "409", description = "Trùng email", content = @Content)
     @PutMapping("/{id}")
-    public AccountResponse update(@PathVariable long id, @Valid @RequestBody UpdateAccountRequest req) {
-        return accounts.update(id, req);
+    public AccountResponse update(@PathVariable long id, @Valid @RequestBody UpdateAccountRequest req,
+                                  @Parameter(hidden = true) @RequestHeader("X-User-Id") long callerId) {
+        return accounts.update(id, req, callerId);
     }
 
     @Operation(summary = "Vô hiệu hóa (active=false) hoặc kích hoạt lại (active=true); tăng token_version nên mọi access token và refresh token đã cấp đều bị từ chối")
