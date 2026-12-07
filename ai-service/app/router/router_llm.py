@@ -137,10 +137,39 @@ def _body(messages):
     }
 
 
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_http_client: httpx.AsyncClient | None = None
+_http_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_http_client() -> tuple[httpx.AsyncClient, bool]:
+    """Dung chung AsyncClient (Keep-Alive) theo event loop; neu test monkeypatch AsyncClient thi tao moi va dong ngay."""
+    global _http_client, _http_client_loop
+    if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+        return httpx.AsyncClient(timeout=None), True
+    loop = asyncio.get_running_loop()
+    if _http_client is None or _http_client.is_closed or _http_client_loop is not loop:
+        _http_client = httpx.AsyncClient(
+            timeout=None,
+            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+        )
+        _http_client_loop = loop
+    return _http_client, False
+
+
+async def close() -> None:
+    """Dong client HTTP dung chung cua Router khi tat server."""
+    global _http_client, _http_client_loop
+    client, _http_client = _http_client, None
+    _http_client_loop = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
 async def _complete(messages):
     """(noi dung tra ve, ten model da tra loi). Thu lai ROUTER_MAX_RETRIES lan khi timeout / mat ket noi / 5xx; 429 va 4xx khac khong thu lai."""
-    # shortcut: moi lan route mo ket noi TLS moi (~100-200 ms), dung chung mot AsyncClient neu do thay dang ke
-    async with httpx.AsyncClient(timeout=None) as client:  # timeout tong do asyncio.timeout lo, khong phai timeout theo pha cua httpx
+    client, should_close = _get_http_client()
+    try:
         for _ in range(cfg.ROUTER_MAX_RETRIES + 1):
             try:
                 async with asyncio.timeout(cfg.ROUTER_TIMEOUT_S):
@@ -157,6 +186,9 @@ async def _complete(messages):
                 err = e
         else:
             raise err
+    finally:
+        if should_close:
+            await client.aclose()
     data = resp.json()
     parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
     return "".join(p.get("text", "") for p in parts if not p.get("thought")), data.get("modelVersion") or cfg.ROUTER_MODEL

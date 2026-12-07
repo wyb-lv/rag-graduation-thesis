@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 import app.api as api
 import app.config as cfg
 import app.rag.query_model as qm
-from app import session
+from app import conversations, session
 from app.router import router_llm
 from app.speech import stt, tts
 try:
@@ -261,6 +261,12 @@ def test_call_turn_preserves_session_and_resolves_followup(monkeypatch):
         assert parts
         yield b"ID3-CALL-MP3"
 
+    archived = []
+
+    async def fake_add_turn(*args, **kwargs):
+        archived.append((args, kwargs))
+
+    monkeypatch.setattr(conversations, "add_turn", fake_add_turn)
     monkeypatch.setattr(router_llm, "resolve", fake_resolve)
     monkeypatch.setattr(qm, "find_hits", fake_find_hits)
     monkeypatch.setattr(qm, "generate_answer_stream", fake_generate_answer_stream)
@@ -287,6 +293,7 @@ def test_call_turn_preserves_session_and_resolves_followup(monkeypatch):
     assert resp2.headers["x-session-id"] == sid
     assert resp2.content == b"ID3-CALL-MP3"
 
+    assert archived == []
     assert len(router_calls) == 2
     assert router_calls[0][1] == []
     turn2_history = router_calls[1][1]
@@ -319,6 +326,12 @@ def test_call_turn_returns_hangup_on_goodbye(monkeypatch):
         spoken_texts.append(text)
         yield b"ID3-GOODBYE-MP3"
 
+    archived = []
+
+    async def fake_add_turn(*args, **kwargs):
+        archived.append((args, kwargs))
+
+    monkeypatch.setattr(conversations, "add_turn", fake_add_turn)
     monkeypatch.setattr(router_llm, "resolve", fake_resolve)
     monkeypatch.setattr(tts, "stream_speech_chunks", fake_stream_speech_chunks)
     monkeypatch.setattr(
@@ -340,6 +353,7 @@ def test_call_turn_returns_hangup_on_goodbye(monkeypatch):
     assert "X-Call-Action" in expose and "X-Session-Id" in expose
     assert resp.content == b"ID3-GOODBYE-MP3"
     assert spoken_texts == [cfg.GUARD_REPLY_GOODBYE]
+    assert archived == []
 
 
 def test_ask_voice_stream_includes_session_id_and_preserves_context(monkeypatch):
@@ -422,3 +436,52 @@ def test_ask_voice_stream_includes_session_id_and_preserves_context(monkeypatch)
     assert find_calls[1][0] == standalone_queries[1]
     assert stream_calls[0][1] == {}
     assert stream_calls[1][1] == {"history": turn2_history}
+
+
+def test_find_hits_voice_mode_uses_dense_gate_and_skips_rewrite_rerank(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from qdrant_client import models
+    from app.models import encoders
+
+    monkeypatch.setattr(
+        qm.query_rewrite,
+        "rewrite",
+        lambda q: (_ for _ in ()).throw(AssertionError("voice_mode khong duoc goi query_rewrite")),
+    )
+    monkeypatch.setattr(
+        encoders,
+        "rerank_scores",
+        lambda q, p: (_ for _ in ()).throw(AssertionError("voice_mode khong duoc goi reranker")),
+    )
+    monkeypatch.setattr(encoders, "encode_texts", lambda texts, batch_size=None: np.ones((len(texts), 1024), "float32"))
+    monkeypatch.setattr(
+        qm.bm25,
+        "bm25_query_vector",
+        lambda text: models.SparseVector(indices=[1, 2], values=[0.5, 0.5]),
+    )
+
+    class _FakeQdrant:
+        def __init__(self, dense_score: float):
+            self.dense_score = dense_score
+            self.calls = []
+
+        def query_points(self, collection, **kwargs):
+            self.calls.append(kwargs)
+            if kwargs.get("using") == cfg.DENSE_VECTOR_NAME:
+                return SimpleNamespace(points=[SimpleNamespace(id=1, score=self.dense_score, payload={"source": "qd.pdf", "text": "a"})])
+            return SimpleNamespace(
+                points=[SimpleNamespace(id=i, score=0.9 - i * 0.1, payload={"source": "qd.pdf", "text": f"doc {i}"}) for i in range(4)]
+            )
+
+    low_q = _FakeQdrant(dense_score=cfg.VOICE_DENSE_MIN_SCORE - 0.05)
+    monkeypatch.setattr(qm, "get_qdrant", lambda: low_q)
+    assert qm.find_hits("Giá vàng hôm nay", voice_mode=True) == []
+    assert len(low_q.calls) == 1
+
+    ok_q = _FakeQdrant(dense_score=cfg.VOICE_DENSE_MIN_SCORE + 0.1)
+    monkeypatch.setattr(qm, "get_qdrant", lambda: ok_q)
+    hits = qm.find_hits("Điều kiện học bổng", voice_mode=True)
+    assert len(hits) == 4
+    assert len(ok_q.calls) == 2
+    assert hits[0]["rerank_score"] is None

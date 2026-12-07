@@ -54,14 +54,14 @@ def estimate_tokens(messages, max_tokens):
     return int(chars / cfg.GROQ_CHARS_PER_TOKEN) + max_tokens
 
 
-def cache_key(model, messages):
-    """Hash cua (model, prompt) + tham so sinh, de doi reasoning/temperature khong tra ve cau cu."""
+def cache_key(model, messages, max_tokens=None):
+    """Hash cua (model, prompt) + tham so sinh, de doi reasoning/temperature/max_tokens khong tra ve cau cu."""
     blob = json.dumps(
         {
             "model": model,
             "messages": messages,
             "reasoning_effort": cfg.GROQ_REASONING_EFFORT,
-            "max_tokens": cfg.GROQ_MAX_TOKENS,
+            "max_tokens": cfg.GROQ_MAX_TOKENS if max_tokens is None else max_tokens,
             "temperature": cfg.GROQ_TEMPERATURE,
         },
         sort_keys=True,
@@ -145,12 +145,12 @@ def _check_config(client):
     return model
 
 
-def _params(model, messages):
+def _params(model, messages, max_tokens=None):
     params = {
         "model": model,
         "messages": messages,
         "temperature": cfg.GROQ_TEMPERATURE,
-        "max_tokens": cfg.GROQ_MAX_TOKENS,
+        "max_tokens": cfg.GROQ_MAX_TOKENS if max_tokens is None else max_tokens,
     }
     if cfg.GROQ_REASONING_EFFORT:
         params["reasoning_effort"] = cfg.GROQ_REASONING_EFFORT
@@ -243,18 +243,19 @@ def _chunk_usage(chunk):
     return getattr(usage, "total_tokens", None)
 
 
-def chat_stream(messages, client=None, limiter=None, sleep=time.sleep):
+def chat_stream(messages, client=None, limiter=None, sleep=time.sleep, max_tokens=None):
     """Nhu chat() nhung tra ve generator cac doan text ngay khi Groq sinh ra (cache hit -> mot doan duy nhat).
 
     Kiem tra cau hinh ngay khi goi (KeyError), con request Groq chi bat dau khi lap generator.
     Chi thu lai khi loi xay ra truoc token dau tien; loi giua chung thi nem GroqError vi nguoi nhan da co mot phan.
     """
     model = _check_config(client)
-    return _stream(model, messages, client, limiter, sleep)
+    return _stream(model, messages, client, limiter, sleep, max_tokens=max_tokens)
 
 
-def _stream(model, messages, client, limiter, sleep):
-    key = cache_key(model, messages)
+def _stream(model, messages, client, limiter, sleep, max_tokens=None):
+    effective_max_tokens = cfg.GROQ_MAX_TOKENS if max_tokens is None else max_tokens
+    key = cache_key(model, messages, max_tokens=effective_max_tokens)
     cached = _cache_get(key)
     if cached is not None:
         yield cached
@@ -262,9 +263,9 @@ def _stream(model, messages, client, limiter, sleep):
 
     client = client or get_client()
     limiter = limiter or get_limiter()
-    params = _params(model, messages)
+    params = _params(model, messages, max_tokens=effective_max_tokens)
 
-    estimate = estimate_tokens(messages, cfg.GROQ_MAX_TOKENS)
+    estimate = estimate_tokens(messages, effective_max_tokens)
     last_error = None
     for attempt in range(cfg.GROQ_MAX_RETRIES + 1):
         entry = limiter.acquire(estimate)
