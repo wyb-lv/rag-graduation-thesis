@@ -197,7 +197,7 @@ Prompt yeu cau chi tra loi tu cac doan duoc cung cap, trich dan ten van ban va D
 | `sources[].rerank_score` | float | Diem sigmoid (0..1) cua reranker (bang `score`); moi cap cham doc lap nen so sanh duoc giua cac lan hoi |
 | `sources[].payload` | object | Toan bo payload cua doan (dung de trich dan) |
 
-Nguong tuong dong: `RERANK_MIN_SCORE` (mac dinh `0.2`, moi doan duoi nguong bi bo, nen LLM co the nhan it hon 5 doan). Do lai 2026-11-11 voi multilingual-reranker-base tren kho 1319 chunk (27 cau trong pham vi, 10 cau lac de): hai nhom tach duoc. Doan tot nhat cua cau trong pham vi >= 0.327 (cau ngan "Hoc phi bao nhieu?" ~0.94); cau lac de cao nhat 0.296 (cau gan chu de, vd hoi luong giang vien truong khac), con lai <= 0.142. Nguong `0.2` giu 27/27 cau dung va chan 9/10 cau lac de; `0.3` chan du 10/10 nhung chi cach diem thap nhat cua cau dung 0.03. Cau "gan chu de" nhung khong co dap an van toi LLM va prompt se tu choi. Doi model/kho thi do lai bang `scripts/calibrate_rerank.py`.
+Nguong tuong dong: `RERANK_MIN_SCORE` (mac dinh `0.2`, moi doan duoi nguong bi bo, nen LLM co the nhan it hon 5 doan). Do lai 2026-11-11 voi multilingual-reranker-base tren kho 1319 chunk (27 cau trong pham vi, 10 cau lac de): hai nhom tach duoc. Doan tot nhat cua cau trong pham vi >= 0.327 (cau ngan "Hoc phi bao nhieu?" ~0.94); cau lac de cao nhat 0.296 (cau gan chu de, vd hoi luong giang vien truong khac), con lai <= 0.142. Nguong `0.2` giu 27/27 cau dung va chan 9/10 cau lac de; `0.3` chan du 10/10 nhung chi cach diem thap nhat cua cau dung 0.03. Cau "gan chu de" nhung khong co dap an van toi LLM va prompt se tu choi.
 
 **Loi**
 

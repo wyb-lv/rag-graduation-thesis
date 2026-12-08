@@ -169,8 +169,6 @@ ai-service/
 │   └── speech/
 │       ├── stt.py                # STT: Magic Bytes, VAD, ElevenLabs Scribe v2 (fallback Groq Whisper) & sửa lỗi đồng âm HSU
 │       └── tts.py                # TTS: chuẩn hóa văn bản HSU, tách câu, Prefetch Pipeline, Circuit Breaker, LRU Cache & ElevenLabs Flash v2.5 (fallback Google/Edge)
-├── scripts/
-│   └── calibrate_rerank.py       # Hiệu chỉnh ngưỡng RERANK_MIN_SCORE
 ├── tests/                        # pytest offline (unit tests + data/ + conftest.py chặn mạng ngoài & MongoDB thật)
 │   ├── conftest.py               # Chặn socket ngoài localhost & noop MongoDB cho unit tests; bỏ qua `live` nếu không chọn `-m live`
 │   └── data/                     # guard_attacks.txt / guard_legit.txt
@@ -194,7 +192,7 @@ Các biến được đọc từ môi trường (`ai-service/.env`, `environment
 | `HYBRID_LEGS` | Các nhánh của pipeline hybrid, lấy từ `dense`, `bm25`, phân cách bằng dấu phẩy. Mặc định `dense,bm25`. Tên khác thì truy vấn báo `ValueError` |
 | `BM25_TOKENIZER` / `BM25_K1` / `BM25_B` / `BM25_AVG_LEN` | Hằng số trong `config.py` cho nhánh BM25 (`syllable_bigram`, 1,2, 0,75, 370,13 đo trên kho thật). `BM25_AVG_LEN` ghi vào trọng số lúc index nên đổi bất kỳ giá trị nào ở đây thì phải embed lại tài liệu; `BM25_AVG_LEN` là số token BM25 trung bình mỗi chunk trên kho thật (đo bằng `bm25.bm25_tokens`) |
 | `FIELD_LOAI_VAN_BAN` | Tên field payload cho `loai_van_ban` (mặc định `loai_van_ban`; chunker ghi sẵn field này) |
-| `RERANK_MIN_SCORE` | Ngưỡng liên quan của reranker (sigmoid 0..1), `0.2`. Đo lại 2026-11-11 với multilingual-reranker-base trên 1319 chunk (27 câu trong phạm vi, 10 câu lạc đề): hai nhóm tách được. Đoạn tốt nhất của câu trong phạm vi ≥ 0,327 (câu ngắn "Học phí bao nhiêu?" ~0,94), câu lạc đề cao nhất 0,296 (câu gần chủ đề), còn lại ≤ 0,142. `0.2` giữ 27/27 câu đúng, chặn 9/10 câu lạc đề; `0.3` chặn đủ 10/10 nhưng chỉ cách điểm thấp nhất của câu đúng 0,03. Đổi model/corpus/nhánh truy vấn thì đo lại bằng `scripts/calibrate_rerank.py` |
+| `RERANK_MIN_SCORE` | Ngưỡng liên quan của reranker (sigmoid 0..1), `0.2`. Đo lại 2026-11-11 với multilingual-reranker-base trên 1319 chunk (27 câu trong phạm vi, 10 câu lạc đề): hai nhóm tách được. Đoạn tốt nhất của câu trong phạm vi ≥ 0,327 (câu ngắn "Học phí bao nhiêu?" ~0,94), câu lạc đề cao nhất 0,296 (câu gần chủ đề), còn lại ≤ 0,142. `0.2` giữ 27/27 câu đúng, chặn 9/10 câu lạc đề; `0.3` chặn đủ 10/10 nhưng chỉ cách điểm thấp nhất của câu đúng 0,03 |
 | `EMBED_DEVICE`, `RERANK_DEVICE`, `RERANK_CPU_ON_OOM` | Thiết bị; GPU nhỏ (4GB) có thể đẩy reranker sang CPU |
 | (warm-up) | Luôn nạp model ngay khi khởi động; `/health` báo `models: pending/ready/error` |
 | `GROQ_RPM`, `GROQ_TPM` | Giới hạn gọi LLM (cache trả lời theo `GROQ_CACHE_DIR` luôn bật) |
@@ -222,8 +220,7 @@ Các biến được đọc từ môi trường (`ai-service/.env`, `environment
 - Model embedding + reranker (~3GB) lưu ở volume `kltn_hf_cache`; lần đầu tải rất lâu.
 - **Chạy tay**: `uvicorn app.api:app --port 8000` (cần Qdrant và `.env`).
 - **Test** (trong thư mục `ai-service`, cấu hình ở `pytest.ini`): `.venv/bin/pytest -m "not integration and not live"` chạy toàn bộ unit test offline (không cần mạng nhờ `tests/conftest.py` chặn socket ngoài localhost và mock MongoDB; router/encoder/Qdrant/reranker/Groq/TTS dùng bản giả). Test `live` gọi Gemini thật (`pytest -m live`), còn `integration` cần Qdrant / model thật (`tests/test_qdrant_hybrid.py`, `tests/test_encoders.py`).
-- **Bytecode (`__pycache__`)**: `app/` không có `__init__.py` (namespace package, như `scripts/` và `tests/`). Nếu muốn gom cache về một nơi hoặc tắt ghi `.pyc` trên host, đặt `PYTHONPYCACHEPREFIX` hoặc `PYTHONDONTWRITEBYTECODE=1` (Docker đã đặt sẵn `PYTHONDONTWRITEBYTECODE=1`).
-- **Đo lại ngưỡng rerank trong container**: `docker-compose run --rm --no-deps ai-service python -m scripts.calibrate_rerank` (muốn đo trên collection/nhánh khác thì sửa `QDRANT_COLLECTION`/`HYBRID_LEGS` trong `app/config.py` và build lại; `-e` không còn đổi được chúng) (GPU 4GB không đủ chạy song song với ai-service đang chạy, hãy `docker-compose stop ai-service` trước).
+- **Bytecode (`__pycache__`)**: `app/` không có `__init__.py` (namespace package, như `tests/`). Nếu muốn gom cache về một nơi hoặc tắt ghi `.pyc` trên host, đặt `PYTHONPYCACHEPREFIX` hoặc `PYTHONDONTWRITEBYTECODE=1` (Docker đã đặt sẵn `PYTHONDONTWRITEBYTECODE=1`).
 - Tài khoản demo để gọi qua gateway: `demo_hsu` / `Password@123` (seed của auth-service). Token JWT sống 15 phút.
 
 ## 9. Bẫy đã gặp (đọc trước khi sửa)

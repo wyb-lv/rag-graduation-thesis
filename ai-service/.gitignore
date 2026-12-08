@@ -23,6 +23,7 @@ __pycache__/
 db_compare/
 indexing_vector.ipynb
 benchmarks/
+scripts/
 
 # GitNexus & AI Assistant local
 .gitnexus/
