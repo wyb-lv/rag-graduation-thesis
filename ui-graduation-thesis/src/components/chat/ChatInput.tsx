@@ -258,7 +258,7 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
             ? 'border-red-500'
             : isBusy
               ? 'opacity-70 cursor-not-allowed border-stroke'
-              : 'border-stroke focus-within:border-stroke-strong'
+              : 'border-stroke focus-within:border-muted'
         }`}
       >
         {/* Input chọn file âm thanh ẩn (Luồng 1) */}
@@ -287,7 +287,7 @@ export function ChatInput({ onSend, onSendVoice, position, disabled = false }: C
 
           <input
             ref={inputRef}
-            className="w-full bg-transparent border-0 text-[15px] text-fg placeholder:text-muted focus:outline-none focus:ring-0 p-0 font-normal leading-normal text-left disabled:cursor-not-allowed"
+            className="w-full bg-transparent border-0 text-[15px] text-fg placeholder:text-muted focus:outline-none focus-visible:outline-none focus:ring-0 p-0 font-normal leading-normal text-left disabled:cursor-not-allowed"
             placeholder={placeholderText}
             type="text"
             value={value}
