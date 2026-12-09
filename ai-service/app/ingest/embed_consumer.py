@@ -20,6 +20,7 @@ from typing import Optional
 
 import httpx
 
+from .. import config as cfg
 from . import embed_service
 
 log = logging.getLogger("uvicorn.error")
@@ -39,7 +40,7 @@ RETRY_DELAY = 5  # giây
 def _fetch_document_text(document_id: int) -> Optional[str]:
     """Gọi file-service GET /api/documents/{id}/text để lấy văn bản đã OCR."""
     url = f"{FILE_SERVICE_URL}/api/documents/{document_id}/text"
-    resp = httpx.get(url, timeout=30)
+    resp = httpx.get(url, timeout=30, headers={"X-Internal-Token": cfg.INTERNAL_TOKEN})
     if resp.status_code == 404:
         log.info("Tài liệu %d không còn tồn tại (404), bỏ qua job embed.", document_id)
         return None

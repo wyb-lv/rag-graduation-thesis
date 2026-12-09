@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from conftest import signed
 from fastapi.testclient import TestClient
 
 from app import api, conversations, session
@@ -18,7 +19,7 @@ from app.router.small_talk import Intent
 SID, SID2 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 HIT = {"source": "qd1.pdf", "text": "t", "rerank_score": 0.9, "retrieval_score": 0.9, "payload": {}}
 ENDPOINTS = pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
-U1, U2 = {"X-User-Id": "u1"}, {"X-User-Id": "u2"}
+U1, U2 = signed("u1"), signed("u2")
 
 
 @pytest.fixture

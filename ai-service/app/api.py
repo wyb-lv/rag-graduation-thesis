@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool
 
 from . import config as cfg
-from . import conversations, qdrant_setup, session
+from . import conversations, identity, qdrant_setup, session
 from .ingest import embed_consumer, embed_service
 from .models import encoders
 from .ocr import consumer as ocr_consumer
@@ -81,6 +81,10 @@ def warm_up():
 @asynccontextmanager
 async def lifespan(app):
     # Nhanh trong HYBRID_LEGS phai co vector trong collection; thieu thi RuntimeError, server khong khoi dong
+    try:
+        qdrant_setup.ensure_alias(qm.get_qdrant())  # collection có từ trước khi có alias: gắn alias để truy vấn đọc đúng dữ liệu cũ
+    except Exception as e:  # Qdrant chưa lên: giống validate_legs, không chặn khởi động; lần embed đầu tạo alias
+        log.warning("khong gan duoc alias Qdrant (%s)", type(e).__name__)
     qdrant_setup.validate_legs(qm.get_qdrant())
     # Thread nen: server nhan request ngay (/health tra loi duoc), khong bat FE cho tren connection refused
     _warmed.clear()
@@ -213,7 +217,7 @@ async def _begin(payload, request):
     t.sid = str(uuid.uuid4()) if payload.session_id is None else session.parse_id(payload.session_id)
     if t.sid is None:
         raise HTTPException(status_code=400, detail="session_id phai la UUID")
-    t.user_id = request.headers.get(cfg.SESSION_USER_HEADER)
+    t.user_id = identity.verified_user_id(request.headers)
     key = session.key_for(t.sid, t.user_id)
     try:
         t.session = await (await session.store()).open(key, reset=payload.reset)
@@ -407,8 +411,8 @@ class Conversation(ConversationSummary):
 
 
 def _conversation_owner(request, *, required=False):
-    """X-User-Id do gateway gan sau khi xac thuc; `required`: thieu thi 401 (liet ke can biet la cua ai)."""
-    user_id = request.headers.get(cfg.SESSION_USER_HEADER)
+    """X-User-Id do gateway gan sau khi xac thuc (kem chu ky, xem identity.py); `required`: thieu thi 401 (liet ke can biet la cua ai)."""
+    user_id = identity.verified_user_id(request.headers)
     if required and not user_id:
         raise HTTPException(status_code=401, detail=f"Thieu header {cfg.SESSION_USER_HEADER} (dang nhap qua api-gateway)")
     return user_id
@@ -505,6 +509,18 @@ def embed_document(payload: EmbedRequest):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi embed: {e}")
+
+
+@app.post("/reindex", summary="Dựng lại chỉ mục sang collection mới rồi đổi alias")
+def reindex():
+    """Sao chép toàn bộ đoạn sang collection mới (embed lại từ `text`), kiểm số điểm rồi trỏ alias sang nó.
+
+    Truy vấn vẫn đọc collection cũ cho đến lúc đổi alias; embed/xóa chờ đến khi xong. Chỉ nội bộ: gateway không định tuyến đường này.
+    """
+    try:
+        return embed_service.reindex()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lỗi dựng lại chỉ mục: {e}")
 
 
 @app.delete("/embed/{document_id}", summary="Xóa vector của tài liệu khỏi Qdrant")

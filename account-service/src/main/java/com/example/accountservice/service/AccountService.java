@@ -1,6 +1,7 @@
 package com.example.accountservice.service;
 
 import com.example.accountservice.client.PasswordClient;
+import com.example.accountservice.config.Audit;
 import com.example.accountservice.dto.*;
 import com.example.accountservice.entity.User;
 import com.example.accountservice.entity.UserRole;
@@ -19,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -56,7 +58,10 @@ public class AccountService {
                 .role(req.role())
                 .mustChangePassword(true)
                 .build();
-        return AccountResponse.from(save(user));
+        User saved = save(user);
+        Audit.log("account.create", target(saved.getId()),
+                "username=" + saved.getUsername() + " role=" + saved.getRole() + " departmentId=" + saved.getDepartmentId());
+        return AccountResponse.from(saved);
     }
 
     public AccountResponse update(long id, UpdateAccountRequest req) {
@@ -86,10 +91,15 @@ public class AccountService {
         } catch (DataIntegrityViolationException e) {
             throw conflict("Username or email already exists");
         }
+        // Ghi các trường đổi (role, đơn vị cũ → mới); email chỉ ghi là có đổi, không ghi giá trị
+        String changes = (diff("role", user.getRole(), req.role()) + diff("departmentId", user.getDepartmentId(), req.departmentId())
+                + diff("position", user.getPosition(), req.position())
+                + (email.equalsIgnoreCase(user.getEmail()) ? "" : " email=changed")).trim();
         user.setEmail(email);
         user.setDepartmentId(req.departmentId());
         user.setPosition(req.position());
         user.setRole(req.role());
+        Audit.log("account.update", target(id), changes.isEmpty() ? "no-change" : changes);
         return AccountResponse.from(user);
     }
 
@@ -110,12 +120,14 @@ public class AccountService {
         }
         user.setActive(active);
         user.setTokenVersion(user.getTokenVersion() + 1);
+        Audit.log(active ? "account.activate" : "account.deactivate", target(id), "username=" + user.getUsername());
         return AccountResponse.from(user);
     }
 
     public void resetPassword(long id, String tempPassword) {
         String hash = passwords.encode(tempPassword);
         if (users.updatePassword(id, hash, true, 1) == 0) throw new AccountNotFoundException();
+        Audit.log("account.reset-password", target(id), "sessions=revoked");
     }
 
     // ── Người dùng tự phục vụ ──────────────────────────────────────────────────
@@ -131,6 +143,7 @@ public class AccountService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
         }
         users.updatePassword(id, passwords.encode(req.newPassword()), false, 0);
+        Audit.log("account.change-password", target(id), "self=true");
     }
 
     // ── Cho auth-service (qua gRPC, xem AccountGrpcService) ────────────────────
@@ -157,6 +170,14 @@ public class AccountService {
         } catch (DataIntegrityViolationException e) {
             throw conflict("Username or email already exists");
         }
+    }
+
+    private static String target(long id) {
+        return "user:" + id;
+    }
+
+    private static String diff(String field, Object before, Object after) {
+        return Objects.equals(before, after) ? "" : " " + field + "=" + before + "->" + after;
     }
 
     private static ResponseStatusException conflict(String message) {

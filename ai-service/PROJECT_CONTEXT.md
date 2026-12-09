@@ -8,7 +8,7 @@ Mô tả này khớp với code tại thời điểm viết; khi code đổi th�
 `ai-service` là service Python (FastAPI) làm hai việc cho chatbot quy chế **Đại học Hoa Sen** (đồ án tốt nghiệp):
 
 1. **Hỏi đáp RAG**: nhận câu hỏi, tìm đoạn quy định liên quan trong Qdrant, sinh câu trả lời có trích dẫn bằng LLM (Groq Qwen).
-2. **OCR + lập chỉ mục (embed)**: nhận job OCR của file-service (PDF / DOCX / ảnh), lấy chữ + bảng, chia đoạn, tạo vector, ghi vào Qdrant.
+2. **OCR + lập chỉ mục (embed)**: nhận job OCR của file-service (PDF / DOCX / TXT / ảnh), lấy chữ + bảng, chia đoạn, tạo vector, ghi vào Qdrant.
 
 Lưu trữ bên ngoài: vector và payload nằm ở Qdrant, văn bản gốc/OCR nằm ở file-service, lịch sử hội thoại dài hạn (để người dùng xem lại qua `/conversations`) nằm ở MongoDB (`conversations.py`), và lịch sử ngắn hạn theo `session_id` nằm trong RAM/SQLite của tiến trình (`session.py`).
 
@@ -84,7 +84,7 @@ Code: [app/ocr/consumer.py](app/ocr/consumer.py) → [app/ocr/extract.py](app/oc
 
 1. `ocr_consumer` (thread nền, luôn khởi động ở `lifespan`; broker chưa lên thì tự thử lại; khai báo queue kiểu `passive` vì file-service tạo queue) nhận job, mỗi job chạy ở thread riêng để thread pika vẫn trả lời heartbeat.
 2. `PUT {FILE_SERVICE_URL}/internal/documents/{id}/ocr` `{status: PROCESSING}` (404 = tài liệu đã xóa, 409 = job trùng của tài liệu đã xong → bỏ qua), rồi **tải file qua link** `GET /api/documents/download/{id}`.
-3. `extract.extract(bytes, tên_file)`: **DOCX** đọc thẳng XML (python-docx; bảng gồm ô gộp và bảng lồng nhau); **PDF** từng trang: trang có chữ hiển thị thì đọc thẳng lớp chữ bằng PyMuPDF (bảng có kẻ → `find_tables`, đối chiếu số ký tự với lớp chữ gốc, thiếu thì lùi về văn bản thuần) — **không thể sai chính tả**; trang scan thì gom thành PDF con, gửi theo lô `OCR_PAGES_PER_REQUEST` trang sang PaddleOCR-VL; **ảnh** gửi thẳng.
+3. `extract.extract(bytes, tên_file)`: **TXT** giải mã UTF-8 (có hoặc không BOM) hoặc UTF-16 có BOM, bảng mã khác bị từ chối (`UnreadableFile`); **DOCX** đọc thẳng XML (python-docx; bảng gồm ô gộp và bảng lồng nhau); **PDF** từng trang: trang có chữ hiển thị thì đọc thẳng lớp chữ bằng PyMuPDF (bảng có kẻ → `find_tables`, đối chiếu số ký tự với lớp chữ gốc, thiếu thì lùi về văn bản thuần) — **không thể sai chính tả**; trang scan thì gom thành PDF con, gửi theo lô `OCR_PAGES_PER_REQUEST` trang sang PaddleOCR-VL; **ảnh** gửi thẳng.
 4. `paddle_vl.parse` gọi `POST {OCR_VL_URL}/layout-parsing` của container `paddleocr-vl-api` (pipeline `paddleocr[doc-parser]`: PP-DocLayoutV3 tách layout + VLM PaddleOCR-VL-1.6 0.9B đọc từng khối chữ / bảng, chạy trong container `paddleocr-vlm-server` bằng vLLM). Bảng HTML trả về được đổi thành bảng Markdown. Số trang trả về phải bằng số trang gửi, lệch thì lỗi (không im lặng xê dịch nội dung).
 5. Xong thì `PUT … {status: COMPLETED, text}`; file-service lưu `extractedText` rồi tự gửi job embed (mục dưới). Lỗi vĩnh viễn (file hỏng, mật khẩu, sai định dạng) → `FAILED` ngay. Lỗi tạm thời (PaddleOCR-VL / file-service chưa lên) → chờ 60 s rồi trả job về queue; quá `x-delivery-limit` (5) thì RabbitMQ chuyển vào dead-letter queue và file-service đánh dấu `FAILED` (chạy lại bằng `POST /api/documents/{id}/ocr`).
 
@@ -159,7 +159,7 @@ ai-service/
 │   │   └── groq_client.py        # Groq client: rate limit RPM/TPM, backoff, cache đĩa, ThinkFilter
 │   ├── ocr/
 │   │   ├── consumer.py           # RabbitMQ consumer OCR: nhận job, tải file qua link file-service, báo kết quả
-│   │   ├── extract.py            # PDF (chữ hiển thị đọc thẳng / trang scan), DOCX, ảnh -> văn bản + bảng Markdown
+│   │   ├── extract.py            # PDF (chữ hiển thị đọc thẳng / trang scan), DOCX, TXT, ảnh -> văn bản + bảng Markdown
 │   │   ├── paddle_vl.py          # Client PaddleOCR-VL-1.6 (POST /layout-parsing)
 │   │   └── markdown.py           # Bảng Markdown, đổi bảng HTML của PaddleOCR-VL
 │   ├── ingest/

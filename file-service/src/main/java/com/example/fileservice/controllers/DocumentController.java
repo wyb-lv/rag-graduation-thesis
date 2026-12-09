@@ -1,5 +1,6 @@
 package com.example.fileservice.controllers;
 
+import com.example.fileservice.config.Audit;
 import com.example.fileservice.entities.Document;
 import com.example.fileservice.entities.OcrStatus;
 import com.example.fileservice.messaging.EmbedJobPublisher;
@@ -147,6 +148,7 @@ public class DocumentController {
                 return failure("Tài liệu chưa hoàn thành OCR (trạng thái: " + doc.getOcrStatus() + ")");
             }
             embedJobPublisher.publish(doc.getId(), doc.getTitle());
+            Audit.log("document.reembed", "document:" + doc.getId(), "file=" + doc.getOriginalFileName());
             return ResponseEntity.accepted().body(success("Đã gửi yêu cầu embed tài liệu vào hàng chờ."));
         } catch (Exception e) {
             return failure(e);

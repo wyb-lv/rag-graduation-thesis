@@ -31,16 +31,18 @@ def test_process_raises_when_failed_report_fails_with_5xx(monkeypatch):
         return 200 if status == "PROCESSING" else 503
 
     monkeypatch.setattr(consumer, "_report", fake_report)
-    monkeypatch.setattr(
-        consumer.httpx,
-        "get",
-        lambda url, timeout=None: httpx.Response(
+    monkeypatch.setattr(consumer.cfg, "INTERNAL_TOKEN", "s3cret")
+
+    def fake_download(url, timeout=None, headers=None):
+        assert headers == {"X-Internal-Token": "s3cret"}  # file-service chi cho ai-service tai tep bang token noi bo
+        return httpx.Response(
             200,
             content=b"bad",
             headers={"content-disposition": 'filename="x.pdf"'},
             request=httpx.Request("GET", url),
-        ),
-    )
+        )
+
+    monkeypatch.setattr(consumer.httpx, "get", fake_download)
     monkeypatch.setattr(consumer.extract, "extract", lambda data, name: (_ for _ in ()).throw(extract.UnreadableFile("corrupt")))
 
     with pytest.raises(RuntimeError, match="503"):

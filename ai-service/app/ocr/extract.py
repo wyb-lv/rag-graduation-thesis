@@ -4,10 +4,12 @@
     gom lai thanh PDF con gui sang paddle_vl.parse theo lo; trang con lai doc lop chu bang PyMuPDF (bang co ke -> find_tables), moi trang doi chieu
     so ky tu voi lop chu goc, thieu thi lui ve van ban thuan cua trang.
   - DOCX: doc thang XML (python-docx), gom bang co o gop va bang long nhau.
+  - TXT: giai ma UTF-8 (co / khong BOM) hoac UTF-16 co BOM; bang ma khac (vd Windows-1258) bi tu choi thay vi doc ra ky tu rac.
   - Anh: OCR.
 
 shortcut: DOCX bo qua hop van ban (text box), header / footer va chu trong anh nhung; PDF bang khong co duong ke doc nhu van ban thuong;
 PDF ma hoa chu hong font (VNI / TCVN3) doc ra ky tu rac, chi nhan ra duoc khi font khong anh xa duoc sang Unicode. Nang cap khi gap tai lieu thuc te."""
+import codecs
 import io
 import logging
 import threading
@@ -51,7 +53,7 @@ def _extension(filename):
 
 
 def is_supported(filename):
-    return _extension(filename) in IMAGE_EXTENSIONS | {"pdf", "docx"}
+    return _extension(filename) in IMAGE_EXTENSIONS | {"pdf", "docx", "txt"}
 
 
 def extract(data, filename):
@@ -59,7 +61,7 @@ def extract(data, filename):
     if not is_supported(filename):
         raise UnsupportedFormat(f"Khong ho tro dinh dang: {ext or filename}")
     with _lock:
-        result = {"pdf": _pdf, "docx": _docx}.get(ext, _image)(data)
+        result = {"pdf": _pdf, "docx": _docx, "txt": _txt}.get(ext, _image)(data)
     result.text = result.text.replace("\x00", "").strip()  # Postgres TEXT khong nhan NUL
     return result
 
@@ -147,6 +149,16 @@ def _pdf(data):
 def _image(data):
     pages = paddle_vl.parse(data, pdf=False)  # service tu doc anh va tu tach trang TIFF; anh hong thanh BadDocument
     return Result("\n\n".join(pages), len(pages), len(pages))
+
+
+# ── TXT ────────────────────────────────────────────────────
+
+def _txt(data):
+    try:
+        text = data.decode("utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise UnreadableFile("TXT khong phai UTF-8 hoac UTF-16 (luu lai bang UTF-8)") from e
+    return Result(text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 # ── DOCX ─────────────────────────────────────────────────────────────────────────

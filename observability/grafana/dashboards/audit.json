@@ -1,0 +1,104 @@
+{
+  "uid": "hsu-audit",
+  "title": "Nhật ký thao tác",
+  "tags": ["hsu", "audit"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "actor",
+        "label": "Người thực hiện (regex)",
+        "type": "textbox",
+        "query": ".*",
+        "current": { "text": ".*", "value": ".*" }
+      },
+      {
+        "name": "action",
+        "label": "Hành động (regex)",
+        "type": "textbox",
+        "query": ".*",
+        "current": { "text": ".*", "value": ".*" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "logs",
+      "title": "Thao tác đã ghi (account, document, auth)",
+      "description": "Mỗi dòng: hành động, đối tượng, chi tiết, người thực hiện. Lọc bằng hai biến phía trên. Người thực hiện 'system' là thao tác không do người dùng (ví dụ đối chiếu tài liệu mất file).",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 12 },
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service=~\"auth-service|account-service|file-service\"} | json | __error__=\"\" | log_logger=\"AUDIT\" | actor=~\"$actor\" | action=~\"$action\" | line_format \"{{.action}}  {{.target}}  {{.detail}}  — {{.actor}}\""
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Đăng nhập thất bại (mỗi 5 phút)",
+      "description": "Tăng đột biến là dấu hiệu dò mật khẩu.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "đăng nhập thất bại",
+          "expr": "sum(count_over_time({service=\"auth-service\"} | json | __error__=\"\" | action=\"auth.login-failed\" [5m]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Số thao tác theo người thực hiện (trong khoảng thời gian chọn)",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "instant",
+          "format": "table",
+          "expr": "sum by (actor, action) (count_over_time({service=~\"account-service|file-service\"} | json | __error__=\"\" | log_logger=\"AUDIT\" [$__range]))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Yêu cầu thay đổi dữ liệu qua gateway (kèm người dùng)",
+      "description": "POST/PUT/PATCH/DELETE của người đã đăng nhập, kể cả lời gọi thẳng /api/ai/embed mà các dịch vụ không ghi. Mã yêu cầu [XXXXXXXX] khớp với requestId trong dòng thao tác.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 10 },
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service=\"api-gateway\"} |~ \"\\\\] (POST|PUT|PATCH|DELETE) /api/\" !~ \"user=-\" | json | line_format \"{{.message}}\""
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "logs",
+      "title": "Bị chặn quyền hoặc dùng lại refresh token",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 10 },
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service=~\"api-gateway|auth-service\"} |~ \"RBAC|auth.token-reuse\" | json | line_format \"{{.message}}\""
+        }
+      ]
+    }
+  ]
+}

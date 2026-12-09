@@ -85,6 +85,7 @@ def _load_examples(directory=_EXAMPLES_DIR):
 # (khoa, previous_was_clarify, history, question, decision)
 _EXAMPLES = _load_examples()
 
+
 def _clip(text, limit):
     text = " ".join(guard.neutralize(text).split())
     return text if len(text) <= limit else text[:limit].rstrip() + "…"

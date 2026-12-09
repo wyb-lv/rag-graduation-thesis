@@ -20,6 +20,8 @@ import java.util.UUID;
 @Order(2)
 public class RequestLoggingFilter extends OncePerRequestFilter {
 
+    static final String REQUEST_ID_ATTRIBUTE = "gateway.requestId";
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
@@ -28,17 +30,21 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
 
         // Gắn request ID vào header để downstream service có thể log theo
         response.setHeader("X-Request-Id", requestId);
+        request.setAttribute(REQUEST_ID_ATTRIBUTE, requestId);
 
         try {
             chain.doFilter(request, response);
         } finally {
             long ms = System.currentTimeMillis() - start;
-            log.info("[{}] {} {} → {} ({}ms)",
+            // JwtAuthFilter (chạy sau) đặt tên người dùng vào request gốc; yêu cầu công khai hoặc bị từ chối ở bước token thì không có
+            Object user = request.getAttribute(JwtAuthFilter.USER_ATTRIBUTE);
+            log.info("[{}] {} {} → {} ({}ms) user={}",
                     requestId,
                     request.getMethod(),
                     request.getRequestURI(),
                     response.getStatus(),
-                    ms);
+                    ms,
+                    user != null ? user : "-");
         }
     }
 }

@@ -18,7 +18,7 @@ def create_collection(client: QdrantClient, name: str):
         collection_name=name,
         vectors_config={
             cfg.DENSE_VECTOR_NAME: models.VectorParams(
-                size=cfg.EMBED_DIM, 
+                size=cfg.EMBED_DIM,
                 distance=models.Distance.COSINE,
                 hnsw_config=models.HnswConfigDiff(m=cfg.HNSW_M, ef_construct=cfg.HNSW_EF_CONSTRUCT),
                 on_disk=False,
@@ -39,6 +39,28 @@ def create_collection(client: QdrantClient, name: str):
         client.create_payload_index(name, field_name=field, field_schema=models.PayloadSchemaType.DATETIME)
     for field in (cfg.FIELD_KHOA_TU, cfg.FIELD_KHOA_DEN):
         client.create_payload_index(name, field_name=field, field_schema=models.PayloadSchemaType.INTEGER)
+
+
+def alias_target(client: QdrantClient, alias: Optional[str] = None) -> Optional[str]:
+    """Collection thật mà alias đang trỏ tới; None nếu alias chưa có."""
+    alias = alias or cfg.QDRANT_COLLECTION
+    return next((a.collection_name for a in client.get_aliases().aliases if a.alias_name == alias), None)
+
+
+def point_alias(client: QdrantClient, collection: str, alias: Optional[str] = None):
+    """Trỏ alias sang `collection` trong MỘT yêu cầu (xóa alias cũ và tạo alias mới cùng lúc), nên truy vấn không bao giờ gặp lúc alias vắng."""
+    alias = alias or cfg.QDRANT_COLLECTION
+    ops = [models.CreateAliasOperation(create_alias=models.CreateAlias(collection_name=collection, alias_name=alias))]
+    if alias_target(client, alias) is not None:
+        ops.insert(0, models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name=alias)))
+    client.update_collection_aliases(change_aliases_operations=ops)
+
+
+def ensure_alias(client: QdrantClient):
+    """Collection tạo trước khi có alias: gắn alias vào nó để truy vấn qua alias vẫn đọc đúng dữ liệu cũ."""
+    if alias_target(client) is None and client.collection_exists(cfg.QDRANT_INITIAL_COLLECTION):
+        point_alias(client, cfg.QDRANT_INITIAL_COLLECTION)
+        log.info("Gắn alias '%s' vào collection có sẵn '%s'", cfg.QDRANT_COLLECTION, cfg.QDRANT_INITIAL_COLLECTION)
 
 
 def vector_names(client: QdrantClient, name: str) -> set[str]:

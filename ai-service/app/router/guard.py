@@ -114,7 +114,7 @@ _KEY = re.compile(
     r"|\b(?:amqps?|mongodb(?:\+srv)?)://[^\s:@/]+:[^\s@/]+@"
 )
 _ENV_LINE = re.compile(
-    r"\b(?:GROQ_API_KEY|GEMINI_API_KEY|ELEVENLABS_API_KEY|API_KEY|INTERNAL_TOKEN|RABBITMQ_URL|MONGODB_URI|GUARD_CANARY)\b[^\S\n]*=[^\S\n]*\S",
+    r"\b(?:GROQ_API_KEY|GEMINI_API_KEY|ELEVENLABS_API_KEY|API_KEY|INTERNAL_TOKEN|IDENTITY_SIGNING_KEY|RABBITMQ_URL|MONGODB_URI|GUARD_CANARY)\b[^\S\n]*=[^\S\n]*\S",
     re.I,
 )
 _TAIL = 600  # so ky tu cuoi giu lai de bat canary / bi mat bi cat doi qua hai delta
@@ -128,7 +128,7 @@ def check_output(text):
     """False neu cau tra loi lo canary, lo system prompt (>= 12 tu lien tiep) hoac chua bi mat (khoa API, URI, NAME=value)."""
     if _KEY.search(text) or _ENV_LINE.search(text):
         return False
-    for secret in (cfg.GROQ_API_KEY, cfg.GEMINI_API_KEY, cfg.ELEVENLABS_API_KEY, cfg.INTERNAL_TOKEN):
+    for secret in (cfg.GROQ_API_KEY, cfg.GEMINI_API_KEY, cfg.ELEVENLABS_API_KEY, cfg.INTERNAL_TOKEN, cfg.IDENTITY_SIGNING_KEY):
         if secret and len(secret) >= 8 and secret in text:
             return False
     canary = _protected["canary"]

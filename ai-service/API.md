@@ -13,7 +13,7 @@ docker compose up -d qdrant       # tu thu muc goc repo: Qdrant tai http://127.0
 .venv/bin/uvicorn app.api:app --reload --port 8000
 ```
 
-Nap du lieu vao Qdrant qua RabbitMQ (tu `file-service` sau khi OCR xong) hoac goi `POST /embed`. Collection mac dinh (`quy_dinh_hybrid_v4`) duoc tu dong tao boi `qdrant_setup.create_collection()` neu chua co.
+Nap du lieu vao Qdrant qua RabbitMQ (tu `file-service` sau khi OCR xong) hoac goi `POST /embed`. Truy van va ghi di qua alias `quy_dinh` (`QDRANT_COLLECTION`); collection that dung sau no (mac dinh `quy_dinh_hybrid_v4`) duoc tu dong tao boi `qdrant_setup.create_collection()` neu chua co, collection co san tu truoc khi co alias duoc gan alias luc khoi dong.
 
 CLI: `.venv/bin/python -m app.rag.query_model [--kho KHO] [--date YYYY-MM-DD] "cau hoi"`.
 
@@ -36,7 +36,7 @@ Cau hinh tap trung o `app/config.py` (nap `.env` bang `load_dotenv(..., override
 | `OCR_IGNORE_LABELS` | `header,header_image,footer,footer_image,aside_text` | Nhan khoi layout khong dua vao van ban (dau / chan trang). `number` khong nam o day vi layout gan nhan do cho ca gia tri that (vd "Tong so tin chi tich luy: 120") |
 | `OCR_PAGE_NUMBER_MARGIN` | `0.1` | So trang = khoi `number` nam trong ty le chieu cao nay o dau / cuoi trang va khong chung hang voi khoi nao khac; chi khoi nay bi bo |
 | `TOP_K_RETRIEVAL` / `TOP_K_RERANK` | `10` / `5` | So ung vien lay tu Qdrant / so doan dua vao LLM |
-| `QDRANT_URL` / `QDRANT_COLLECTION` | `http://localhost:6333` / `quy_dinh_hybrid_v4` | v4 = dense BGE-M3. Doi model embedding thi doi ten collection va embed lai moi tai lieu (vector hai model deu 1024 chieu nen tron chung mot collection khong bao loi nhung xep hang sai). `quy_dinh_hybrid_v3` (Vietnamese_Embedding_v2) la ban cu, khong con dung |
+| `QDRANT_URL` / `QDRANT_COLLECTION` | `http://localhost:6333` / `quy_dinh` | `quy_dinh` la ALIAS Qdrant; collection that mac dinh `quy_dinh_hybrid_v4` (`QDRANT_INITIAL_COLLECTION`, dense BGE-M3). Doi model embedding thi goi `POST /reindex` de dung lai chi muc vao collection moi roi doi alias (vector hai model deu 1024 chieu nen tron chung mot collection khong bao loi nhung xep hang sai). `quy_dinh_hybrid_v3` (Vietnamese_Embedding_v2) la ban cu, khong con dung |
 | `EMBED_DEVICE` / `RERANK_DEVICE` | tu chon | `cuda:0` hoac `cpu`. Dat `RERANK_DEVICE=cpu` de nhuong ~1.1GB VRAM |
 | `RERANK_MODEL` / `RERANK_REVISION` | `Horizon-Labs/multilingual-reranker-base` / commit da ghim | Reranker CrossEncoder (sentence-transformers); weights, config, tokenizer lay dung revision nay. `RERANK_MODEL` co the la thu muc local |
 | `RERANK_DTYPE` | `float16` | dtype tren GPU (tren CPU luon `float32`) |
@@ -278,6 +278,10 @@ Chunk van ban theo Chuong/Dieu/khoan -> encode `dense` + `bm25` -> xoa vector cu
 ### DELETE /embed/{document_id}
 
 Xoa toan bo vector co `document_id` tuong ung khoi Qdrant (khi xoa hoac thu hoi tai lieu). Tra `200` voi `{ "document_id": int, "message": string }` hoac `500` neu Qdrant loi.
+
+### POST /reindex
+
+Chi noi bo (gateway khong dinh tuyen duong nay). Tao collection moi `quy_dinh_hybrid_v4_<thoi diem>`, embed lai tung doan tu `text` trong payload (giu nguyen id va payload), kiem so diem hai collection bang nhau roi tro alias `quy_dinh` sang collection moi trong mot yeu cau. Truy van doc alias nen luon thay tron collection cu hoac tron collection moi; `/embed`, `DELETE /embed` va prune cho den khi xong. Loi giua chung hoac lech so diem thi xoa collection moi, collection cu van phuc vu. Collection cu duoc giu de quay lai. Tra `200` voi `{ "old": string, "new": string, "points": int }` hoac `500`.
 
 ## Voice & Call
 

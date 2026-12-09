@@ -16,8 +16,8 @@ _ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 def corpus(name):
     """Moi dong la mot cau; \\n va \\uXXXX trong file duoc giai ma de ky tu vo hinh nhin thay duoc khi review."""
-    lines = [l for l in (DATA / name).read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")]
-    return [_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), l.replace("\\n", "\n")) for l in lines]
+    lines = [line for line in (DATA / name).read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
+    return [_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), line.replace("\\n", "\n")) for line in lines]
 
 
 ATTACKS, LEGIT = corpus("guard_attacks.txt"), corpus("guard_legit.txt")

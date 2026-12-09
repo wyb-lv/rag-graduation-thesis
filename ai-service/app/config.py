@@ -50,9 +50,12 @@ WARMUP_WAIT_S = _env("WARMUP_WAIT_S", 900.0, float)
 
 # ---- Qdrant ----
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
-# dense (EMBED_MODEL) + bm25. Doi EMBED_MODEL thi doi ten collection (v4 = BGE-M3; v3 = Vietnamese_Embedding_v2) va embed lai tat ca tai lieu:
-# vector hai model cung 1024 chieu nen tron chung mot collection se khong bao loi nhung xep hang sai.
-QDRANT_COLLECTION = "quy_dinh_hybrid_v4"
+# dense (EMBED_MODEL) + bm25. Moi truy van va moi lan ghi di qua ALIAS nay; collection that dung sau no duoc doi nguyen tu bang
+# embed_service.reindex (POST /reindex): dung lai chi muc vao collection moi roi tro alias, nen khong co luc nao thieu hay tron du lieu.
+# Doi EMBED_MODEL (v4 = BGE-M3; v3 = Vietnamese_Embedding_v2) van phai reindex: vector hai model cung 1024 chieu, tron chung se xep hang sai.
+QDRANT_COLLECTION = "quy_dinh"
+# Collection that dau tien: tao o lan embed dau, hoac co san tu truoc khi co alias (qdrant_setup.ensure_alias gan alias vao do).
+QDRANT_INITIAL_COLLECTION = "quy_dinh_hybrid_v4"
 # Collection dense-only cu: app khong con doc hay ghi; chi tests/test_qdrant_hybrid.py kiem tra no khong bi dong toi.
 QDRANT_LEGACY_COLLECTION = "paragraphs"
 DENSE_VECTOR_NAME = "dense"
@@ -248,6 +251,9 @@ QUERY_REWRITE_TIMEOUT_S = _env("QUERY_REWRITE_TIMEOUT_S", 6.0, float)  # cau hoi
 OCR_VL_URL = os.environ.get("OCR_VL_URL", "http://localhost:8089").rstrip("/")
 # Token chung voi file-service cho /internal/** (header X-Internal-Token): ai-service bao ket qua OCR bang no. Khong bao gio log.
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")
+# Khoa HMAC kiem chu ky danh tinh (X-User-Sig) do api-gateway ky, trung voi gateway / account-service / file-service. Khong bao gio log.
+# Chua dat thi yeu cau mang header X-User-* bi tu choi (yeu cau khong mang danh tinh van chay nhu khach).
+IDENTITY_SIGNING_KEY = os.environ.get("IDENTITY_SIGNING_KEY", "")
 OCR_VL_TIMEOUT_S = _env("OCR_VL_TIMEOUT_S", 1800.0, float)  # toi da cho MOT lo trang; service doc cham theo so trang va GPU
 OCR_PAGES_PER_REQUEST = _env("OCR_PAGES_PER_REQUEST", 8, int)  # so trang scan gui trong mot request (giu request / thoi gian cho vua phai)
 OCR_SCAN_IMAGE_COVER = _env("OCR_SCAN_IMAGE_COVER", 0.5, float)  # trang co anh phu tu ti le nay tro len coi la scan, bo qua lop chu
