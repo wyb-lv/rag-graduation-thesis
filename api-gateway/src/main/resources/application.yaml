@@ -70,6 +70,10 @@ info:
     version: 1.0.0
     description: API Gateway proxy cho file-service và ai-service
 
+identity:
+  # Khóa HMAC gateway dùng để ký danh tính (X-User-Sig); account-service, file-service, ai-service dùng cùng khóa để kiểm. Không có giá trị mặc định.
+  signing-key: ${IDENTITY_SIGNING_KEY:}
+
 gateway:
   # Swagger UI gom tài liệu API của các service tại http://localhost:9090/swagger-ui.html (công khai, không cần token;
   # "Try it out" cần Authorize bằng access token). Triển khai thật nên đặt GATEWAY_DOCS_ENABLED=false.

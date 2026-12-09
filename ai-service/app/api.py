@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool
 
 from . import config as cfg
-from . import conversations, qdrant_setup, session
+from . import conversations, identity, qdrant_setup, session
 from .ingest import embed_consumer, embed_service
 from .models import encoders
 from .ocr import consumer as ocr_consumer
@@ -217,7 +217,7 @@ async def _begin(payload, request):
     t.sid = str(uuid.uuid4()) if payload.session_id is None else session.parse_id(payload.session_id)
     if t.sid is None:
         raise HTTPException(status_code=400, detail="session_id phai la UUID")
-    t.user_id = request.headers.get(cfg.SESSION_USER_HEADER)
+    t.user_id = identity.verified_user_id(request.headers)
     key = session.key_for(t.sid, t.user_id)
     try:
         t.session = await (await session.store()).open(key, reset=payload.reset)
@@ -411,8 +411,8 @@ class Conversation(ConversationSummary):
 
 
 def _conversation_owner(request, *, required=False):
-    """X-User-Id do gateway gan sau khi xac thuc; `required`: thieu thi 401 (liet ke can biet la cua ai)."""
-    user_id = request.headers.get(cfg.SESSION_USER_HEADER)
+    """X-User-Id do gateway gan sau khi xac thuc (kem chu ky, xem identity.py); `required`: thieu thi 401 (liet ke can biet la cua ai)."""
+    user_id = identity.verified_user_id(request.headers)
     if required and not user_id:
         raise HTTPException(status_code=401, detail=f"Thieu header {cfg.SESSION_USER_HEADER} (dang nhap qua api-gateway)")
     return user_id

@@ -50,7 +50,8 @@ def process(document_id):
     if started >= 300:
         raise RuntimeError(f"file-service tra {started} khi bat dau OCR")
 
-    file = httpx.get(f"{FILE_SERVICE_URL}/api/documents/download/{document_id}", timeout=DOWNLOAD_TIMEOUT)
+    file = httpx.get(f"{FILE_SERVICE_URL}/api/documents/download/{document_id}", timeout=DOWNLOAD_TIMEOUT,
+                     headers={"X-Internal-Token": cfg.INTERNAL_TOKEN})
     file.raise_for_status()
     begin = time.perf_counter()
     try:

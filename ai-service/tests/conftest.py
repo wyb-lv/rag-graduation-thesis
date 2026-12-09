@@ -50,3 +50,24 @@ def no_real_mongodb(request, monkeypatch):
 
     noop = _NoopCollection()
     monkeypatch.setattr(conversations, "collection", lambda: noop)
+
+
+TEST_SIGNING_KEY = "test-signing-key"
+FIXED_NOW = 1_700_000_000
+
+
+@pytest.fixture(autouse=True)
+def gateway_identity(monkeypatch):
+    """Khoa ky danh tinh va dong ho co dinh: test dung `signed()` de gia lap header ma api-gateway gan."""
+    from app import config as cfg, identity
+
+    monkeypatch.setattr(cfg, "IDENTITY_SIGNING_KEY", TEST_SIGNING_KEY)
+    monkeypatch.setattr(identity, "_now", lambda: FIXED_NOW)
+
+
+def signed(user_id, role="USER", ts=FIXED_NOW, key=TEST_SIGNING_KEY):
+    """Header danh tinh nhu api-gateway gan sau khi xac thuc token."""
+    from app import identity
+
+    return {"X-User-Id": user_id, "X-User-Name": user_id, "X-User-Role": role, "X-Department-Id": "1",
+            "X-User-Ts": str(ts), "X-User-Sig": identity.sign(key, user_id, user_id, role, "1", ts)}

@@ -1,6 +1,7 @@
 package com.example.accountservice;
 
 import com.example.accountservice.client.PasswordClient;
+import com.example.accountservice.config.GatewayIdentity;
 import com.example.accountservice.entity.User;
 import com.example.accountservice.entity.UserRole;
 import com.example.accountservice.repository.UserRepository;
@@ -20,7 +21,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Chạy toàn bộ stack (filter Admin → controller → service → JPA/H2). Header X-User-* giả lập những gì gateway gắn. */
+/** Chạy toàn bộ stack (filter Admin → controller → service → JPA/H2). Header X-User-* và chữ ký giả lập những gì gateway gắn. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class AccountApiIntegrationTest {
@@ -44,9 +45,18 @@ class AccountApiIntegrationTest {
                 .departmentId(dept).role(role).isActive(active).build();
     }
 
-    /** Gắn danh tính như gateway sau khi xác thực token. */
+    static final String KEY = "test-signing-key";
+
+    /** Gắn danh tính như gateway sau khi xác thực token, kèm chữ ký. */
     private static MockHttpServletRequestBuilder as(String role, long userId, MockHttpServletRequestBuilder b) {
-        return b.header("X-User-Id", userId).header("X-User-Role", role).contentType(MediaType.APPLICATION_JSON);
+        return signed(role, userId, System.currentTimeMillis() / 1000, KEY, b);
+    }
+
+    private static MockHttpServletRequestBuilder signed(String role, long userId, long ts, String key, MockHttpServletRequestBuilder b) {
+        String name = role.toLowerCase() + userId;
+        return b.header("X-User-Id", userId).header("X-User-Name", name).header("X-User-Role", role).header("X-Department-Id", "1")
+                .header("X-User-Ts", ts).header("X-User-Sig", GatewayIdentity.sign(key, Long.toString(userId), name, role, "1", ts))
+                .contentType(MediaType.APPLICATION_JSON);
     }
 
     private MockHttpServletRequestBuilder asAdmin(MockHttpServletRequestBuilder b) {
@@ -97,7 +107,49 @@ class AccountApiIntegrationTest {
         for (String path : new String[]{"/api/accounts/", "/api/accounts;x=1", "//api/accounts", "/api/accounts/me/", "/api/accounts/nope/deeper"}) {
             mvc.perform(get(path)).andExpect(status().is4xxClientError());
         }
-        mvc.perform(get("/api/accounts/nope/deeper").header("X-User-Role", "USER")).andExpect(status().isForbidden());
+        mvc.perform(as("USER", 5, get("/api/accounts/nope/deeper"))).andExpect(status().isForbidden());
+    }
+
+    // ── Chữ ký danh tính: header tự đặt khi gọi thẳng vào dịch vụ không có tác dụng ──────────────
+
+    @Test
+    void forgedIdentityWithoutValidSignature_401() throws Exception {
+        long now = System.currentTimeMillis() / 1000;
+        // chỉ có header, không chữ ký
+        mvc.perform(get("/api/accounts").header("X-User-Id", adminId).header("X-User-Name", "admin").header("X-User-Role", "ADMIN"))
+                .andExpect(status().isUnauthorized());
+        // ký bằng khóa khác
+        mvc.perform(signed("ADMIN", adminId, now, "another-key", get("/api/accounts"))).andExpect(status().isUnauthorized());
+        // chữ ký cũ nhưng đổi role thành ADMIN
+        mvc.perform(get("/api/accounts").header("X-User-Id", 5).header("X-User-Name", "user5").header("X-User-Role", "ADMIN")
+                        .header("X-Department-Id", "1").header("X-User-Ts", now)
+                        .header("X-User-Sig", GatewayIdentity.sign(KEY, "5", "user5", "USER", "1", now)))
+                .andExpect(status().isUnauthorized());
+        // chữ ký hết hạn (bắt được rồi phát lại sau đó)
+        mvc.perform(signed("ADMIN", adminId, now - 120, KEY, get("/api/accounts"))).andExpect(status().isUnauthorized());
+        mvc.perform(asAdmin(get("/api/accounts"))).andExpect(status().isOk());
+    }
+
+    // ── Nhật ký thao tác ───────────────────────────────────────────────────────
+
+    @Test
+    void auditLineNamesTheSignedActorAndNeverTheTempPassword() throws Exception {
+        ch.qos.logback.classic.Logger audit = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("AUDIT");
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        audit.addAppender(appender);
+        try {
+            mvc.perform(asAdmin(post("/api/accounts")).content(createBody("alice", "alice@hsu.edu.vn"))).andExpect(status().isCreated());
+        } finally {
+            audit.detachAppender(appender);
+        }
+
+        assertThat(appender.list).hasSize(1);
+        var event = appender.list.get(0);
+        var fields = new java.util.HashMap<String, Object>();
+        event.getKeyValuePairs().forEach(kv -> fields.put(kv.key, kv.value));
+        assertThat(fields).containsEntry("action", "account.create").containsEntry("actor", "admin" + adminId);
+        assertThat(event.getFormattedMessage()).contains("username=alice").doesNotContain("Temp@1234");
     }
 
     // ── Tạo tài khoản ──────────────────────────────────────────────────────────
@@ -387,5 +439,11 @@ class AccountApiIntegrationTest {
         User u = users.findById(id).orElseThrow();
         assertThat(u.getPasswordHash()).isEqualTo("enc(Old@12345)");
         assertThat(u.getTokenVersion()).isZero();
+    }
+
+    @Test
+    void signatureMatchesTheVectorSharedWithGatewayAndFileService() {
+        assertThat(GatewayIdentity.sign("test-signing-key", "7", "bob", "ADMIN", "1", 1700000000L))
+                .isEqualTo("9a3fb5b3fda3f30317e5d33e917f288044df15ea27ed6ce3363ec4f544ec7a45");
     }
 }

@@ -1,0 +1,38 @@
+// Đọc log container của các dịch vụ ứng dụng qua Docker socket rồi đẩy sang Loki.
+// Nhãn Loki chỉ gồm service và container (ít giá trị); người dùng, hành động, id tài liệu nằm trong nội dung JSON, lọc lúc truy vấn bằng `| json`.
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "app" {
+  targets = discovery.docker.containers.targets
+
+  // Chỉ lấy các dịch vụ của hệ thống này (không đọc log container khác trên máy)
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "api-gateway|auth-service|account-service|file-service|ai-service|nginx"
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "app" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.app.output
+  forward_to    = [loki.write.local.receiver]
+  refresh_interval = "10s"
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

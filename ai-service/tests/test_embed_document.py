@@ -92,14 +92,14 @@ def test_embed_consumer_fetch_raises_on_5xx_and_returns_none_on_404(monkeypatch)
     monkeypatch.setattr(
         embed_consumer.httpx,
         "get",
-        lambda url, timeout=30: httpx.Response(404, request=httpx.Request("GET", url)),
+        lambda url, timeout=30, headers=None: httpx.Response(404, request=httpx.Request("GET", url)),
     )
     assert embed_consumer._fetch_document_text(7) is None
 
     monkeypatch.setattr(
         embed_consumer.httpx,
         "get",
-        lambda url, timeout=30: httpx.Response(503, request=httpx.Request("GET", url)),
+        lambda url, timeout=30, headers=None: httpx.Response(503, request=httpx.Request("GET", url)),
     )
     with pytest.raises(httpx.HTTPStatusError):
         embed_consumer._fetch_document_text(7)

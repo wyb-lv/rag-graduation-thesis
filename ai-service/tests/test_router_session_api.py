@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import httpx
 import numpy as np
 import pytest
+from conftest import signed
 from fastapi.testclient import TestClient
 
 from app import api, session
@@ -270,9 +271,9 @@ def test_router_prompt_contains_only_the_question_trimmed_history_facts_and_the_
     pipe.answer = "Tra loi ngan."  # cau tra loi thuoc lich su nen duoc phep gui; trich dan [qd1.pdf] cua doan thi khong
     for i in range(3):
         router.say("rag", 0.9, query=f"q{i}")
-        ask(client, "/ask", f"cau hoi so {i}", session_id=SID, khoa=2024, kho="tuyen_sinh", headers={"X-User-Id": "user-77"})
+        ask(client, "/ask", f"cau hoi so {i}", session_id=SID, khoa=2024, kho="tuyen_sinh", headers=signed("user-77"))
     router.say("rag", 0.9)
-    ask(client, "/ask", "con cai do thi sao", session_id=SID, headers={"X-User-Id": "user-77"})
+    ask(client, "/ask", "con cai do thi sao", session_id=SID, headers=signed("user-77"))
     system, user = router.sent[-1]
     assert system["content"] == router_llm.SYSTEM_PROMPT
     body = user["content"]
@@ -310,7 +311,8 @@ def test_a_non_uuid_session_id_is_a_400_before_anything_runs(client, pipe, route
 def test_follow_up_uses_standalone_query_for_retrieval_and_the_history_block_in_the_answer_prompt(client, pipe, router, sessions, endpoint):
     router.say("rag", 0.95, query="Sinh vien duoc dang ky toi da bao nhieu tin chi moi hoc ky?")
     first = ask(client, endpoint, "Sinh vien duoc dang ky toi da bao nhieu tin chi moi hoc ky?", session_id=SID)
-    pipe.encode.clear(); pipe.rerank.clear()
+    pipe.encode.clear()
+    pipe.rerank.clear()
     router.say("rag", 0.93, query="Sinh vien duoc dang ky toi da bao nhieu tin chi trong hoc ky dau tien?")
     ask(client, endpoint, "còn học kỳ đầu tiên thì sao?", session_id=SID)
 
@@ -351,8 +353,8 @@ def test_history_and_the_clarify_flag_cannot_be_supplied_by_the_client(client, p
 
 def test_user_id_from_the_gateway_namespaces_the_session(client, pipe, router, sessions):
     router.say("rag", 0.9)
-    ask(client, "/ask", "RIENG-CUA-U1", session_id=SID, headers={"X-User-Id": "u1"})
-    for headers, sees in (({"X-User-Id": "u2"}, False), ({}, False), ({"X-User-Id": "u1"}, True)):
+    ask(client, "/ask", "RIENG-CUA-U1", session_id=SID, headers=signed("u1"))
+    for headers, sees in ((signed("u2"), False), ({}, False), (signed("u1"), True)):
         router.say("rag", 0.9)
         ask(client, "/ask", "tiep", session_id=SID, headers=headers)
         assert ("RIENG-CUA-U1" in router.user()) is sees

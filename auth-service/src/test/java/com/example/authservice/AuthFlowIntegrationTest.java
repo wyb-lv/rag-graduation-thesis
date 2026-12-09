@@ -274,4 +274,36 @@ class AuthFlowIntegrationTest {
 
         assertThat(Status.fromThrowable(error.get()).getCode()).isEqualTo(Status.Code.UNAVAILABLE);
     }
+
+    // ── Nhật ký sự kiện xác thực ───────────────────────────────────────────────
+
+    @Test
+    void auditLinesCoverLoginFailureSuccessReuseAndLogout_withoutSecretsOrLogInjection() throws Exception {
+        var audit = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("AUDIT");
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        audit.addAppender(appender);
+        try {
+            login("bob", "wrong-password-123").andExpect(status().isUnauthorized());
+            login("ev\\nil" + "x".repeat(100), "Temp@1234").andExpect(status().isUnauthorized());
+            String[] t = loginAsBob();
+            String used = t[1];
+            refresh(used).andExpect(status().isOk());
+            refresh(used).andExpect(status().isUnauthorized()); // dùng lại token đã xoay vòng
+            String[] again = loginAsBob();
+            mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"refreshToken\":\"%s\"}".formatted(again[1]))).andExpect(status().isOk());
+        } finally {
+            audit.detachAppender(appender);
+        }
+
+        var lines = appender.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
+        assertThat(lines).anyMatch(l -> l.equals("auth.login-failed bob reason=bad-credentials"));
+        assertThat(lines).anyMatch(l -> l.equals("auth.login bob userId=7"));
+        assertThat(lines).anyMatch(l -> l.startsWith("auth.token-reuse user:7"));
+        assertThat(lines).anyMatch(l -> l.startsWith("auth.logout user:7"));
+        // username lạ: không còn ký tự điều khiển và bị cắt còn 64 ký tự
+        assertThat(lines).anyMatch(l -> l.startsWith("auth.login-failed ev_il") && l.split(" ")[1].length() == 64);
+        assertThat(lines).noneMatch(l -> l.contains("wrong-password-123") || l.contains("Temp@1234"));
+    }
 }

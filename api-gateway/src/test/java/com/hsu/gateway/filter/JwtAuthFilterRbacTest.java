@@ -22,10 +22,12 @@ class JwtAuthFilterRbacTest {
 
     final TokenValidationServiceBlockingStub stub = mock(TokenValidationServiceBlockingStub.class);
     final JwtAuthFilter filter = new JwtAuthFilter();
+    static final String KEY = "test-signing-key";
 
     @BeforeEach
     void wireStub() {
         ReflectionTestUtils.setField(filter, "tokenValidationStub", stub);
+        ReflectionTestUtils.setField(filter, "signingKey", KEY);
     }
 
     private void tokenOf(String role) {
@@ -121,5 +123,82 @@ class JwtAuthFilterRbacTest {
         HttpServletRequest forwarded = (HttpServletRequest) pubChain.getRequest();
         assertNull(forwarded.getHeader("X-User-Role"));
         assertNull(forwarded.getHeader("X-User-Id"));
+    }
+
+    @Test
+    void forwardedIdentityIsSignedAndTheSignatureCoversEveryField() throws Exception {
+        tokenOf("ADMIN");
+        MockFilterChain chain = new MockFilterChain();
+
+        call("DELETE", "/api/documents/12", chain);
+
+        HttpServletRequest forwarded = (HttpServletRequest) chain.getRequest();
+        long ts = Long.parseLong(forwarded.getHeader("X-User-Ts"));
+        assertEquals(IdentitySignature.sign(KEY, "7", "bob", "ADMIN", "1", ts), forwarded.getHeader("X-User-Sig"));
+        // đổi role (hay bất kỳ trường nào) thì chữ ký cũ không còn khớp
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                IdentitySignature.sign(KEY, "7", "bob", "USER", "1", ts), forwarded.getHeader("X-User-Sig"));
+    }
+
+    @Test
+    void withoutSigningKeyAuthenticatedRequestsAreRefusedNotForwardedUnsigned() throws Exception {
+        tokenOf("ADMIN");
+        ReflectionTestUtils.setField(filter, "signingKey", "");
+        MockFilterChain chain = new MockFilterChain();
+
+        assertEquals(503, call("POST", "/api/ai/ask", chain).getStatus());
+        assertNull(chain.getRequest());
+    }
+
+    @Test
+    void clientCannotSupplyItsOwnSignatureOrRequestIdOnPublicPaths() throws Exception {
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
+        request.addHeader("X-User-Sig", "forged");
+        request.addHeader("X-User-Ts", "1");
+        request.addHeader("X-Request-Id", "FORGED");
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        HttpServletRequest forwarded = (HttpServletRequest) chain.getRequest();
+        assertNull(forwarded.getHeader("X-User-Sig"));
+        assertNull(forwarded.getHeader("X-User-Ts"));
+        assertNull(forwarded.getHeader("X-Request-Id"));
+    }
+
+    @Test
+    void requestIdIsForwardedAndUsernameIsAvailableToTheAccessLog() throws Exception {
+        tokenOf("ADMIN");
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletRequest request = new MockHttpServletRequest("DELETE", "/api/documents/12");
+        request.addHeader("Authorization", "Bearer t");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new RequestLoggingFilter().doFilter(request, response, (rq, rs) -> filter.doFilter(rq, rs, chain));
+
+        HttpServletRequest forwarded = (HttpServletRequest) chain.getRequest();
+        assertEquals(response.getHeader("X-Request-Id"), forwarded.getHeader("X-Request-Id"));
+        assertEquals("bob", request.getAttribute(JwtAuthFilter.USER_ATTRIBUTE));
+    }
+
+    /** Vector chung với account-service, file-service và ai-service: lệch định dạng chuỗi ký ở một bên là hỏng toàn bộ chuỗi tin cậy. */
+    @Test
+    void signatureMatchesTheVectorSharedWithEveryVerifier() {
+        assertEquals("9a3fb5b3fda3f30317e5d33e917f288044df15ea27ed6ce3363ec4f544ec7a45",
+                IdentitySignature.sign("test-signing-key", "7", "bob", "ADMIN", "1", 1700000000L));
+    }
+
+    @Test
+    void usernameWithDiacriticsIsSentAsAsciiAndSignedAsSent() throws Exception {
+        when(stub.validateToken(any(TokenValidationRequest.class))).thenReturn(TokenValidationResponse.newBuilder()
+                .setIsValid(true).setUserId(9).setUsername("nguyễn.văn").setRole("ADMIN").setDepartmentId(1).build());
+        MockFilterChain chain = new MockFilterChain();
+
+        call("GET", "/api/documents", chain);
+
+        HttpServletRequest forwarded = (HttpServletRequest) chain.getRequest();
+        assertEquals("nguy%E1%BB%85n.v%C4%83n", forwarded.getHeader("X-User-Name"));
+        long ts = Long.parseLong(forwarded.getHeader("X-User-Ts"));
+        assertEquals(IdentitySignature.sign(KEY, "9", "nguy%E1%BB%85n.v%C4%83n", "ADMIN", "1", ts), forwarded.getHeader("X-User-Sig"));
     }
 }

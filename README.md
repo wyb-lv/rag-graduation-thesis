@@ -19,7 +19,7 @@ nginx :9090 ── reverse proxy, load balancer, per-IP rate limit
       ▼
 api-gateway ×N ── JWT, RBAC, CORS, routing, aggregated Swagger UI
       │
-      ├─► auth-service    :8081 (gRPC :9091) ──gRPC──► account-service :8082 (internal)
+      ├─► auth-service    :8081 (gRPC :9091) ──gRPC──► account-service :8082 (REST + Swagger UI chỉ loopback; gRPC :9092 nội bộ)
       ├─► file-service    :8080 ── SeaweedFS (files) + Postgres
       │        │  OCR / embed jobs
       │        ▼

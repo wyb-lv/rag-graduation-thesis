@@ -1,5 +1,6 @@
 package com.example.fileservice.services;
 
+import com.example.fileservice.config.Audit;
 import com.example.fileservice.entities.Document;
 import com.example.fileservice.entities.OcrStatus;
 import com.example.fileservice.messaging.EmbedJobPublisher;
@@ -75,6 +76,8 @@ public class DocumentService {
             throw e;
         }
 
+        Audit.log("document.upload", "document:" + doc.getId(), "file=" + originalFileName + " size=" + file.getSize());
+
         // RabbitMQ lỗi thì tài liệu vẫn PENDING và OcrJobRecovery gửi lại sau, upload vẫn thành công
         ocrJobPublisher.publish(doc.getId());
         return doc;
@@ -109,6 +112,7 @@ public class DocumentService {
         if (documentRepository.resetForReprocess(doc.getId(), staleBefore) == 0) {
             throw new Exception("Tài liệu đang được xử lý OCR");
         }
+        Audit.log("document.reprocess-ocr", "document:" + doc.getId(), "file=" + doc.getOriginalFileName());
         ocrJobPublisher.publish(doc.getId());
     }
 
@@ -125,6 +129,7 @@ public class DocumentService {
         // Xóa object trước: xóa lặp lại an toàn nên bước sau lỗi thì gọi lại được
         fileStorage.delete(doc.getStoredFileName());
         documentRepository.delete(doc);
+        Audit.log("document.delete", "document:" + id, "file=" + doc.getOriginalFileName());
         // Báo cho ai-service xóa vector tương ứng trong Qdrant
         embedJobPublisher.publishDelete(id);
     }

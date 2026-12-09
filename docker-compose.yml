@@ -2,6 +2,15 @@
 # FE chỉ gọi nginx -> api-gateway (http://localhost:${GATEWAY_PORT:-9090}). ai-service đọc API_KEY / GROQ_QWEN_MODEL từ ai-service/.env.
 name: chatbot-hsu
 
+# Dịch vụ Java ghi log JSON (ECS) để Loki lọc theo trường (action, actor, ...); log Docker xoay vòng để không đầy đĩa.
+x-java-log: &java-log
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+x-docker-logging: &docker-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # ── Hạ tầng ──────────────────────────────────────────────────────────────────
   postgres-auth:
@@ -153,6 +162,54 @@ services:
       - source: pgadmin_servers
         target: /pgadmin4/servers.json
 
+  # ── Nhật ký tập trung: Alloy đọc log container qua Docker socket -> Loki -> Grafana (dashboard "Nhật ký thao tác") ──
+  loki:
+    image: grafana/loki:3.5.7
+    container_name: hsu-loki
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki.yaml
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki_data:/loki
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:3100/ready | grep -q ready"]
+      interval: 10s
+      retries: 10
+    logging: *docker-logging
+
+  alloy:
+    image: grafana/alloy:v1.11.3
+    container_name: hsu-alloy
+    restart: unless-stopped
+    command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    depends_on:
+      loki:
+        condition: service_healthy
+    volumes:
+      - ./observability/alloy.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # chỉ đọc danh sách container và log của chúng
+      - alloy_data:/var/lib/alloy/data
+    logging: *docker-logging
+
+  # Giao diện xem log: http://localhost:${GRAFANA_PORT:-3001} (chỉ loopback, đăng nhập admin / GRAFANA_ADMIN_PASSWORD)
+  grafana:
+    image: grafana/grafana:12.2.1
+    container_name: hsu-grafana
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    logging: *docker-logging
+
   # ── Ứng dụng ─────────────────────────────────────────────────────────────────
   auth-service:
     build: ./auth-service
@@ -171,12 +228,14 @@ services:
       GRPC_SERVER_PORT: 9091
       ACCOUNT_GRPC_HOST: account-service   # gọi account-service (lấy tài khoản, mật khẩu đã băm, token_version)
       ACCOUNT_GRPC_PORT: 9092
+      <<: *java-log
+    logging: *docker-logging
     ports:
       - "127.0.0.1:8081:8081"   # REST (chỉ loopback: bên ngoài đi qua nginx -> api-gateway để giữ rate limit)
       - "127.0.0.1:9091:9091"   # gRPC (chỉ nội bộ/loopback)
 
-  # REST (8082) chỉ api-gateway gọi tới, gRPC (9092) chỉ auth-service gọi tới: tin header X-User-Role / không xác thực gRPC
-  # nên KHÔNG publish cổng nào ra host.
+  # REST (8082) api-gateway gọi tới, gRPC (9092) chỉ auth-service gọi tới (không xác thực) nên gRPC KHÔNG publish ra host.
+  # REST chỉ publish ở loopback để mở Swagger UI (http://localhost:8082/swagger-ui.html); /api/accounts vẫn đòi X-User-Sig của gateway.
   account-service:
     build: ./account-service
     container_name: hsu-account-service
@@ -191,6 +250,11 @@ services:
       APP_SEED_ENABLED: ${ACCOUNT_SEED_ENABLED:-${AUTH_SEED_ENABLED:-false}}   # AUTH_SEED_ENABLED: tên cũ, vẫn nhận
       AUTH_GRPC_HOST: auth-service   # gọi auth-service để băm/so khớp mật khẩu (không khai depends_on vì auth-service đã phụ thuộc account-service)
       AUTH_GRPC_PORT: 9091
+      IDENTITY_SIGNING_KEY: ${IDENTITY_SIGNING_KEY:?đặt IDENTITY_SIGNING_KEY trong .env}   # kiểm chữ ký danh tính (X-User-Sig) của api-gateway
+      <<: *java-log
+    logging: *docker-logging
+    ports:
+      - "127.0.0.1:8082:8082"   # REST + Swagger UI (chỉ loopback)
 
   file-service:
     build: ./file-service
@@ -215,8 +279,11 @@ services:
       SEAWEEDFS_ACCESS_KEY: ${SEAWEEDFS_ACCESS_KEY:-file_service}
       SEAWEEDFS_SECRET_KEY: ${SEAWEEDFS_SECRET_KEY:-file_service_secret}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?đặt INTERNAL_TOKEN trong .env}   # /internal/** (ai-service bao ket qua OCR); header X-Internal-Token
+      IDENTITY_SIGNING_KEY: ${IDENTITY_SIGNING_KEY:?đặt IDENTITY_SIGNING_KEY trong .env}   # /api/documents/** chi nhan danh tinh co chu ky cua api-gateway (hoac X-Internal-Token cho GET)
+      <<: *java-log
+    logging: *docker-logging
     ports:
-      - "127.0.0.1:8080:8080"   # chi loopback: file-service khong co xac thuc, ben ngoai di qua api-gateway
+      - "127.0.0.1:8080:8080"   # chi loopback: ngoai gateway chi ai-service (X-Internal-Token) duoc goi /api/documents
 
   ai-service:
     build: ./ai-service
@@ -234,13 +301,15 @@ services:
     environment:
       QDRANT_URL: http://qdrant:6333
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?đặt INTERNAL_TOKEN trong .env}
+      IDENTITY_SIGNING_KEY: ${IDENTITY_SIGNING_KEY:?đặt IDENTITY_SIGNING_KEY trong .env}   # kiểm chữ ký danh tính (X-User-Sig) của api-gateway
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-file_service}:${RABBITMQ_PASSWORD:-secret}@rabbitmq:5672/
       FILE_SERVICE_URL: http://file-service:8080
       OCR_VL_URL: http://paddleocr-vl-api:8080   # OCR trang scan: PaddleOCR-VL-1.6 (hai service paddleocr-* bên dưới)
       # Lưu trữ hội thoại (luôn bật). Mật khẩu có ký tự đặc biệt phải URL-encode
       MONGODB_URI: mongodb://${MONGO_USER:-hsu}:${MONGO_PASSWORD:-change_me_mongo}@mongodb:27017/?authSource=admin
+    logging: *docker-logging
     ports:
-      - "127.0.0.1:8001:8000"   # Chỉ loopback: bên ngoài đi qua nginx -> api-gateway (tránh giả mạo X-User-Id / gọi thẳng /embed)
+      - "127.0.0.1:8001:8000"   # Chỉ loopback: bên ngoài đi qua nginx -> api-gateway (X-User-Id phải có chữ ký của gateway; /embed chưa kiểm quyền khi gọi thẳng)
     volumes:
       - hf_cache:/data/hf   # model embedding + reranker (~3GB), tải lần đầu khi có request /ask
       - groq_cache:/data/groq_cache
@@ -318,6 +387,9 @@ services:
       AUTH_GRPC_HOST: auth-service
       AUTH_GRPC_PORT: 9091
       GATEWAY_CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174}
+      IDENTITY_SIGNING_KEY: ${IDENTITY_SIGNING_KEY:?đặt IDENTITY_SIGNING_KEY trong .env}   # ký danh tính (X-User-Sig) cho các dịch vụ phía sau
+      <<: *java-log
+    logging: *docker-logging
 
   # Cổng vào duy nhất: reverse proxy, cân bằng tải, rate limit theo IP (nginx/default.conf.template).
   nginx:
@@ -326,6 +398,7 @@ services:
     restart: unless-stopped
     depends_on:
       - api-gateway
+    logging: *docker-logging
     environment:   # envsubst vào template
       AI_RPS: ${AI_RPS:-10}
       FILE_RPS: ${FILE_RPS:-20}
@@ -373,6 +446,12 @@ volumes:
     name: kltn_mongo_data
   pgadmin_data:
     name: kltn_pgadmin_data
+  loki_data:
+    name: kltn_loki_data
+  alloy_data:
+    name: kltn_alloy_data
+  grafana_data:
+    name: kltn_grafana_data
   hf_cache:
     name: kltn_hf_cache
   groq_cache:

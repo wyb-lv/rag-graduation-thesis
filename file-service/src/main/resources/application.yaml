@@ -69,6 +69,10 @@ internal:
   # Để trống = từ chối mọi request tới /internal/**.
   token: ${INTERNAL_TOKEN:}
 
+identity:
+  # Khóa HMAC kiểm chữ ký danh tính (X-User-Sig) do api-gateway ký; phải trùng với gateway. Để trống = /api/documents/** chỉ nhận ai-service (X-Internal-Token, GET).
+  signing-key: ${IDENTITY_SIGNING_KEY:}
+
 reconcile:
   # Quét định kỳ: tài liệu mất file trên SeaweedFS thì xóa văn bản OCR + vector theo; vector không còn tài liệu thì xóa (xem DocumentReconciler)
   initial-delay: PT30S

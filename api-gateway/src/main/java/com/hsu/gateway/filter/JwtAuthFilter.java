@@ -10,11 +10,14 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import net.devh.boot.grpc.client.inject.GrpcClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
@@ -26,10 +29,17 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     @GrpcClient("auth-service")
     private TokenValidationServiceBlockingStub tokenValidationStub;
 
+    // Khóa chung với các dịch vụ phía sau để chúng kiểm chữ ký danh tính (xem IdentitySignature). Chưa đặt thì từ chối (đóng mặc định).
+    @Value("${identity.signing-key:}")
+    private String signingKey;
+
     private static final long GRPC_DEADLINE_SECONDS = 3L;
+    /** Header do gateway tự gắn: client gửi lên đều bị gỡ, không bao giờ chuyển tiếp nguyên văn. */
     private static final Set<String> IDENTITY_HEADERS = Set.of(
-            "x-user-id", "x-user-name", "x-user-role", "x-department-id"
+            "x-user-id", "x-user-name", "x-user-role", "x-department-id", "x-user-ts", "x-user-sig", "x-request-id"
     );
+    /** Tên người dùng đã xác thực, để RequestLoggingFilter ghi vào access log. */
+    static final String USER_ATTRIBUTE = "gateway.user";
 
     // Danh sách các URL công khai không cần kiểm tra Token
     private static final List<String> PUBLIC_PATHS = List.of(
@@ -69,7 +79,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
         // Chỉ bỏ qua các path công khai hoặc preflight CORS hợp lệ; luôn gỡ bỏ header X-User-* giả từ client
         if (isCorsPreflight(request) || isPublic(path)) {
-            chain.doFilter(new HeaderMapRequestWrapper(request), response);
+            chain.doFilter(wrap(request), response);
             return;
         }
 
@@ -94,6 +104,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 return;
             }
 
+            request.setAttribute(USER_ATTRIBUTE, validationResponse.getUsername());
+
             // Phân quyền theo role: ADMIN dùng mọi API, role khác chỉ hỏi đáp AI (xem RoleAccessPolicy)
             if (!RoleAccessPolicy.permits(validationResponse.getRole(), path)) {
                 log.warn("RBAC: '{}' (role '{}') bị chặn {} {}", validationResponse.getUsername(), validationResponse.getRole(), request.getMethod(), path);
@@ -101,12 +113,26 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 return;
             }
 
-            // Token hợp lệ -> Chèn thêm Header danh tính (X-User-*) để các service phía sau sử dụng
-            HeaderMapRequestWrapper requestWrapper = new HeaderMapRequestWrapper(request);
-            requestWrapper.addHeader("X-User-Id", String.valueOf(validationResponse.getUserId()));
-            requestWrapper.addHeader("X-User-Name", validationResponse.getUsername());
+            if (signingKey == null || signingKey.isBlank()) {
+                log.error("Chưa cấu hình IDENTITY_SIGNING_KEY: không ký được danh tính, từ chối yêu cầu");
+                reject(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Service Unavailable", "Gateway chưa được cấu hình khóa ký danh tính.");
+                return;
+            }
+
+            // Token hợp lệ -> Chèn thêm Header danh tính (X-User-*) kèm chữ ký để các service phía sau tin được
+            HeaderMapRequestWrapper requestWrapper = wrap(request);
+            String userId = String.valueOf(validationResponse.getUserId());
+            // Username có thể có chữ có dấu, mà header HTTP chỉ an toàn với ASCII: gửi dạng percent-encoding (UTF-8) và ký đúng chuỗi đó
+            String userName = URLEncoder.encode(validationResponse.getUsername(), StandardCharsets.UTF_8);
+            String departmentId = String.valueOf(validationResponse.getDepartmentId());
+            long ts = System.currentTimeMillis() / 1000;
+            requestWrapper.addHeader("X-User-Id", userId);
+            requestWrapper.addHeader("X-User-Name", userName);
             requestWrapper.addHeader("X-User-Role", validationResponse.getRole());
-            requestWrapper.addHeader("X-Department-Id", String.valueOf(validationResponse.getDepartmentId()));
+            requestWrapper.addHeader("X-Department-Id", departmentId);
+            requestWrapper.addHeader("X-User-Ts", Long.toString(ts));
+            requestWrapper.addHeader("X-User-Sig", IdentitySignature.sign(
+                    signingKey, userId, userName, validationResponse.getRole(), departmentId, ts));
 
             chain.doFilter(requestWrapper, response);
 
@@ -116,6 +142,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             response.setContentType("application/json;charset=UTF-8");
             response.getWriter().write("{\"error\":\"Service Unavailable\",\"message\":\"Dịch vụ xác thực không khả dụng, vui lòng thử lại sau.\"}");
         }
+    }
+
+    /** Bọc request và chuyển mã yêu cầu (do RequestLoggingFilter gán) xuống service phía sau để ghép log nhiều service. */
+    private static HeaderMapRequestWrapper wrap(HttpServletRequest request) {
+        HeaderMapRequestWrapper wrapper = new HeaderMapRequestWrapper(request);
+        Object requestId = request.getAttribute(RequestLoggingFilter.REQUEST_ID_ATTRIBUTE);
+        if (requestId != null) wrapper.addHeader("X-Request-Id", requestId.toString());
+        return wrapper;
     }
 
     private void rejectUnauthorized(HttpServletResponse response, String message) throws IOException {
