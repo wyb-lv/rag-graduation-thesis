@@ -26,7 +26,7 @@ import java.util.UUID;
 public class DocumentService {
 
     // Định dạng ai-service OCR / đọc được (xem ai-service app/ocr/extract.py)
-    private static final Set<String> SUPPORTED_EXTENSIONS = Set.of("pdf", "docx", "png", "jpg", "jpeg", "tif", "tiff", "bmp");
+    private static final Set<String> SUPPORTED_EXTENSIONS = Set.of("pdf", "docx", "txt", "png", "jpg", "jpeg", "tif", "tiff", "bmp");
 
     private final DocumentRepository documentRepository;
     private final OcrJobPublisher ocrJobPublisher;

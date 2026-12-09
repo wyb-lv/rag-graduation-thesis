@@ -1,10 +1,10 @@
 # ChatHSU – Hoa Sen University regulations chatbot
 
-Graduation thesis project: a chatbot that answers students' questions from the university's official regulations (RAG). An administrator uploads PDF / DOCX / scanned images, the system OCRs, chunks and indexes them automatically, and users ask questions by text or voice and get answers with source citations.
+Graduation thesis project: a chatbot that answers students' questions from the university's official regulations (RAG). An administrator uploads PDF / DOCX / TXT / scanned images, the system OCRs, chunks and indexes them automatically, and users ask questions by text or voice and get answers with source citations.
 
 - **RAG question answering**: dense vector search (BGE-M3) and BM25 keyword search run together, are merged with RRF inside Qdrant, re-scored by a reranker, and an LLM (Groq Qwen) writes the answer with citations. Answers stream over SSE.
 - **LLM router** (Gemini): recognises greetings, off-topic questions and follow-ups, and rewrites the question before retrieval. Prompt-injection guards on input and output.
-- **OCR**: PDFs with a text layer and DOCX files are read directly (no recognition errors possible); scanned pages and images go through PaddleOCR-VL-1.6. Tables are kept as Markdown.
+- **OCR**: PDFs with a text layer, DOCX and TXT (UTF-8 or UTF-16) files are read directly (no recognition errors possible); scanned pages and images go through PaddleOCR-VL-1.6. Tables are kept as Markdown.
 - **Voice**: speech-to-text (ElevenLabs Scribe v2 with Groq Whisper fallback) and text-to-speech (ElevenLabs Flash v2.5 with Google TTS fallback), plus a real-time voice-call mode with barge-in and Voice RAG fast-path.
 - **Accounts and roles**: JWT login; account management for ADMIN.
 

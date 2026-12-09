@@ -498,7 +498,7 @@ export function OcrDemoView() {
           onClose={closeUploadModal}
         >
           <p className="text-sm text-muted mb-5">
-            Hỗ trợ định dạng PDF, DOCX, PNG, JPG, JPEG. Hệ thống sẽ tự động bóc tách văn bản sau khi tải lên.
+            Hỗ trợ định dạng PDF, DOCX, TXT (UTF-8 hoặc UTF-16), PNG, JPG, JPEG. Hệ thống sẽ tự động bóc tách văn bản sau khi tải lên.
           </p>
 
           {uploadError && (
@@ -548,7 +548,7 @@ export function OcrDemoView() {
                 ref={fileInputRef}
                 id={fileInputId}
                 type="file"
-                accept=".pdf,.docx,.png,.jpg,.jpeg"
+                accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
                 disabled={uploading}
                 onChange={handleFileChange}
                 className="block w-full text-sm text-muted file:mr-3 file:py-2 file:px-4 file:rounded-full file:border file:border-stroke-strong file:text-xs file:font-semibold file:bg-elevated file:text-fg hover:file:bg-hover cursor-pointer"
