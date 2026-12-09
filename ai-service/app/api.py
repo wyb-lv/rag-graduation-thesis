@@ -81,6 +81,10 @@ def warm_up():
 @asynccontextmanager
 async def lifespan(app):
     # Nhanh trong HYBRID_LEGS phai co vector trong collection; thieu thi RuntimeError, server khong khoi dong
+    try:
+        qdrant_setup.ensure_alias(qm.get_qdrant())  # collection có từ trước khi có alias: gắn alias để truy vấn đọc đúng dữ liệu cũ
+    except Exception as e:  # Qdrant chưa lên: giống validate_legs, không chặn khởi động; lần embed đầu tạo alias
+        log.warning("khong gan duoc alias Qdrant (%s)", type(e).__name__)
     qdrant_setup.validate_legs(qm.get_qdrant())
     # Thread nen: server nhan request ngay (/health tra loi duoc), khong bat FE cho tren connection refused
     _warmed.clear()
@@ -505,6 +509,18 @@ def embed_document(payload: EmbedRequest):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi embed: {e}")
+
+
+@app.post("/reindex", summary="Dựng lại chỉ mục sang collection mới rồi đổi alias")
+def reindex():
+    """Sao chép toàn bộ đoạn sang collection mới (embed lại từ `text`), kiểm số điểm rồi trỏ alias sang nó.
+
+    Truy vấn vẫn đọc collection cũ cho đến lúc đổi alias; embed/xóa chờ đến khi xong. Chỉ nội bộ: gateway không định tuyến đường này.
+    """
+    try:
+        return embed_service.reindex()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lỗi dựng lại chỉ mục: {e}")
 
 
 @app.delete("/embed/{document_id}", summary="Xóa vector của tài liệu khỏi Qdrant")

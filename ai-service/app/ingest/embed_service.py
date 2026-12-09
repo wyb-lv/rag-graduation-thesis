@@ -5,9 +5,11 @@
   - RabbitMQ consumer: nhận job từ file-service sau khi OCR xong
 
 Mỗi tài liệu được làm sạch và chia chunk theo Chương/Điều/khoản (xem chunker.py), encode bằng model embedding (EMBED_MODEL, dense, sentence-transformers) và tính vector BM25 (bm25.py),
-rồi upsert vào Qdrant collection `quy_dinh_hybrid_v4`.
+rồi upsert vào collection mà alias `cfg.QDRANT_COLLECTION` đang trỏ tới (`reindex` đổi collection đó nguyên tử).
 """
 import logging
+import threading
+import time
 import uuid
 from typing import Optional
 
@@ -32,15 +34,66 @@ def _get_qdrant() -> QdrantClient:
     return _qdrant
 
 
+# Ghi (embed, xóa, prune) và dựng lại chỉ mục loại trừ nhau: tài liệu vào collection cũ giữa lúc đang sao chép sẽ mất khi đổi alias.
+# shortcut: khóa trong một tiến trình; chạy nhiều bản sao ai-service thì cần khóa ngoài tiến trình (vd. một job reindex đứng riêng).
+_write_lock = threading.RLock()
+
+
 def _ensure_collection(client: QdrantClient):
-    """Tạo collection nếu chưa tồn tại."""
-    existing = {c.name for c in client.get_collections().collections}
-    if cfg.QDRANT_COLLECTION in existing:
+    """Tạo collection thật và alias nếu chưa có."""
+    qdrant_setup.ensure_alias(client)
+    if qdrant_setup.alias_target(client) is not None:
         for field in (cfg.FIELD_KHOA_TU, cfg.FIELD_KHOA_DEN):  # idempotent; bổ sung cho collection tạo trước đây
             client.create_payload_index(cfg.QDRANT_COLLECTION, field_name=field, field_schema=models.PayloadSchemaType.INTEGER)
         return
-    log.info("Tạo collection '%s'...", cfg.QDRANT_COLLECTION)
-    qdrant_setup.create_collection(client, cfg.QDRANT_COLLECTION)
+    log.info("Tạo collection '%s' (alias '%s')...", cfg.QDRANT_INITIAL_COLLECTION, cfg.QDRANT_COLLECTION)
+    qdrant_setup.create_collection(client, cfg.QDRANT_INITIAL_COLLECTION)
+    qdrant_setup.point_alias(client, cfg.QDRANT_INITIAL_COLLECTION)
+
+
+def reindex(new_collection: Optional[str] = None) -> dict:
+    """Dựng lại chỉ mục vào một collection mới rồi trỏ alias sang nó trong một yêu cầu.
+
+    Truy vấn đọc qua alias nên luôn thấy trọn collection cũ hoặc trọn collection mới, không thấy bản dựng dở. Ghi (embed, xóa, prune)
+    chờ đến khi xong, nên không tài liệu nào vào collection cũ rồi mất ở collection mới. Lỗi giữa chừng hoặc số điểm không khớp thì xóa
+    collection dở dang và collection cũ vẫn phục vụ. Vector tính lại từ `text` trong payload (đổi model embedding, tham số HNSW,
+    cách tách từ BM25); đổi cách chia chunk thì phải embed lại từ văn bản gốc. Collection cũ được giữ để quay lại.
+    """
+    client = _get_qdrant()
+    qdrant_setup.ensure_alias(client)
+    old = qdrant_setup.alias_target(client)
+    if old is None:
+        raise RuntimeError("Chưa có collection nào để dựng lại")
+    new = new_collection or f"{cfg.QDRANT_INITIAL_COLLECTION}_{time.strftime('%Y%m%d%H%M%S')}"
+    copied, created = 0, False
+    with _write_lock:
+        try:
+            qdrant_setup.create_collection(client, new)
+            created = True  # chỉ dọn collection do chính lượt này tạo, không đụng collection trùng tên có sẵn
+            offset = None
+            while True:
+                points, offset = client.scroll(old, limit=cfg.UPSERT_BATCH_SIZE, offset=offset, with_payload=True, with_vectors=False)
+                if points:
+                    texts = [p.payload["text"] for p in points]
+                    dense = encoders.encode_texts(texts)
+                    client.upsert(new, points=[
+                        models.PointStruct(id=p.id, vector={cfg.DENSE_VECTOR_NAME: d.tolist(), **bm25.doc_vectors(t)}, payload=p.payload)
+                        for p, t, d in zip(points, texts, dense, strict=True)
+                    ])
+                    copied += len(points)
+                if offset is None:
+                    break
+            expected = client.count(old, exact=True).count
+            got = client.count(new, exact=True).count
+            if got != expected:
+                raise RuntimeError(f"Collection mới có {got} điểm, collection cũ có {expected}: không đổi alias")
+            qdrant_setup.point_alias(client, new)
+        except Exception:
+            if created:
+                client.delete_collection(new)
+            raise
+    log.info("Reindex xong: alias '%s' trỏ từ '%s' sang '%s' (%d điểm)", cfg.QDRANT_COLLECTION, old, new, copied)
+    return {"old": old, "new": new, "points": copied}
 
 
 def embed_document(
@@ -82,43 +135,44 @@ def embed_document(
     _ensure_collection(client)
     # Encode trước khi xóa: encode lỗi (CUDA...) thì vector cũ còn nguyên, không mất cả tài liệu
     all_dense = encoders.encode_texts(paragraphs)
-    # Embed lại (sau OCR lại) phải thay vector cũ, không được chồng lên
-    delete_document_vectors(document_id)
     total_upserted = 0
-    for batch_start in range(0, len(paragraphs), cfg.UPSERT_BATCH_SIZE):
-        batch = paragraphs[batch_start: batch_start + cfg.UPSERT_BATCH_SIZE]
-        dense_vecs = all_dense[batch_start: batch_start + len(batch)]
+    with _write_lock:
+        # Embed lại (sau OCR lại) phải thay vector cũ, không được chồng lên
+        delete_document_vectors(document_id)
+        for batch_start in range(0, len(paragraphs), cfg.UPSERT_BATCH_SIZE):
+            batch = paragraphs[batch_start: batch_start + cfg.UPSERT_BATCH_SIZE]
+            dense_vecs = all_dense[batch_start: batch_start + len(batch)]
 
-        points = []
-        for i, (para, dvec) in enumerate(zip(batch, dense_vecs)):
-            payload = {
-                "document_id": document_id,
-                "source": source,
-                "text": para,
-                "paragraph_index": batch_start + i,
-                **meta,
-            }
-            if chunks[batch_start + i].dieu:
-                payload["dieu"] = chunks[batch_start + i].dieu
-            if chunks[batch_start + i].chuong:
-                payload["chuong"] = chunks[batch_start + i].chuong
-            if kho:
-                payload[cfg.FIELD_KHO] = kho
-            if hieu_luc_tu:
-                payload[cfg.FIELD_HIEU_LUC_TU] = hieu_luc_tu
-            if hieu_luc_den:
-                payload[cfg.FIELD_HIEU_LUC_DEN] = hieu_luc_den
-            if managed:
-                payload["managed"] = True
+            points = []
+            for i, (para, dvec) in enumerate(zip(batch, dense_vecs, strict=True)):
+                payload = {
+                    "document_id": document_id,
+                    "source": source,
+                    "text": para,
+                    "paragraph_index": batch_start + i,
+                    **meta,
+                }
+                if chunks[batch_start + i].dieu:
+                    payload["dieu"] = chunks[batch_start + i].dieu
+                if chunks[batch_start + i].chuong:
+                    payload["chuong"] = chunks[batch_start + i].chuong
+                if kho:
+                    payload[cfg.FIELD_KHO] = kho
+                if hieu_luc_tu:
+                    payload[cfg.FIELD_HIEU_LUC_TU] = hieu_luc_tu
+                if hieu_luc_den:
+                    payload[cfg.FIELD_HIEU_LUC_DEN] = hieu_luc_den
+                if managed:
+                    payload["managed"] = True
 
-            vector = {cfg.DENSE_VECTOR_NAME: dvec.tolist(), **bm25.doc_vectors(para)}
+                vector = {cfg.DENSE_VECTOR_NAME: dvec.tolist(), **bm25.doc_vectors(para)}
 
-            points.append(models.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
+                points.append(models.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
 
-        client.upsert(collection_name=cfg.QDRANT_COLLECTION, points=points)
-        total_upserted += len(points)
-        log.info("  Upsert batch %d-%d xong (%d/%d đoạn)",
-                 batch_start, batch_start + len(batch) - 1, total_upserted, len(paragraphs))
+            client.upsert(collection_name=cfg.QDRANT_COLLECTION, points=points)
+            total_upserted += len(points)
+            log.info("  Upsert batch %d-%d xong (%d/%d đoạn)",
+                     batch_start, batch_start + len(batch) - 1, total_upserted, len(paragraphs))
 
     log.info("Embed tài liệu %d hoàn tất: %d/%d đoạn đã index.", document_id, total_upserted, len(paragraphs))
     return {"upserted": total_upserted, "paragraphs": len(paragraphs)}
@@ -164,14 +218,15 @@ def delete_document_vectors(document_id: int) -> int:
     if hasattr(client, "collection_exists") and not client.collection_exists(cfg.QDRANT_COLLECTION):
         return 0
     try:
-        result = client.delete(
-            collection_name=cfg.QDRANT_COLLECTION,
-            points_selector=models.FilterSelector(
-                filter=models.Filter(
-                    must=[models.FieldCondition(key="document_id", match=models.MatchValue(value=document_id))]
-                )
-            ),
-        )
+        with _write_lock:
+            result = client.delete(
+                collection_name=cfg.QDRANT_COLLECTION,
+                points_selector=models.FilterSelector(
+                    filter=models.Filter(
+                        must=[models.FieldCondition(key="document_id", match=models.MatchValue(value=document_id))]
+                    )
+                ),
+            )
         log.info("Đã xóa vector tài liệu %d khỏi Qdrant (status=%s)", document_id, result.status)
         return 1
     except Exception as e:

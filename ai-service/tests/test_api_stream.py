@@ -81,6 +81,7 @@ def test_stream_retrieval_failure_is_502_before_streaming(client, monkeypatch):
 def test_startup_warms_up_embedder_and_reranker(monkeypatch):
     calls = []
     monkeypatch.setattr(api.qdrant_setup, "validate_legs", lambda client: None)  # lifespan không chạm Qdrant thật
+    monkeypatch.setattr(api.qdrant_setup, "ensure_alias", lambda client: None)
     monkeypatch.setattr(api.encoders, "encode_texts", lambda texts: calls.append("encode"))
     monkeypatch.setattr(api.encoders, "rerank_scores", lambda q, passages: calls.append("rerank"))
     monkeypatch.setitem(api._warmup, "status", "pending")

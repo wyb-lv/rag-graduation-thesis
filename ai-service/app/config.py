@@ -50,9 +50,12 @@ WARMUP_WAIT_S = _env("WARMUP_WAIT_S", 900.0, float)
 
 # ---- Qdrant ----
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
-# dense (EMBED_MODEL) + bm25. Doi EMBED_MODEL thi doi ten collection (v4 = BGE-M3; v3 = Vietnamese_Embedding_v2) va embed lai tat ca tai lieu:
-# vector hai model cung 1024 chieu nen tron chung mot collection se khong bao loi nhung xep hang sai.
-QDRANT_COLLECTION = "quy_dinh_hybrid_v4"
+# dense (EMBED_MODEL) + bm25. Moi truy van va moi lan ghi di qua ALIAS nay; collection that dung sau no duoc doi nguyen tu bang
+# embed_service.reindex (POST /reindex): dung lai chi muc vao collection moi roi tro alias, nen khong co luc nao thieu hay tron du lieu.
+# Doi EMBED_MODEL (v4 = BGE-M3; v3 = Vietnamese_Embedding_v2) van phai reindex: vector hai model cung 1024 chieu, tron chung se xep hang sai.
+QDRANT_COLLECTION = "quy_dinh"
+# Collection that dau tien: tao o lan embed dau, hoac co san tu truoc khi co alias (qdrant_setup.ensure_alias gan alias vao do).
+QDRANT_INITIAL_COLLECTION = "quy_dinh_hybrid_v4"
 # Collection dense-only cu: app khong con doc hay ghi; chi tests/test_qdrant_hybrid.py kiem tra no khong bi dong toi.
 QDRANT_LEGACY_COLLECTION = "paragraphs"
 DENSE_VECTOR_NAME = "dense"
