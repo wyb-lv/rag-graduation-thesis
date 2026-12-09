@@ -160,11 +160,16 @@ def test_previous_was_clarify_is_true_only_when_the_last_stored_answer_was_a_cla
         store = SessionStore()
         out = []
         await turn(store, "k", "dieu kien la gi?", "hoi lai", intent="clarify")
-        s = await store.open("k"); out.append(s.previous_was_clarify); s.release()
+        s = await store.open("k")
+        out.append(s.previous_was_clarify)
+        s.release()
         await turn(store, "k", "hoc bong", "tra loi", intent="rag")
-        s = await store.open("k"); out.append(s.previous_was_clarify); s.release()
+        s = await store.open("k")
+        out.append(s.previous_was_clarify)
+        s.release()
         await turn(store, "k", "cam on", "khong co gi", intent="thanks")
-        s = await store.open("k"); out.append(s.previous_was_clarify)
+        s = await store.open("k")
+        out.append(s.previous_was_clarify)
         return out
 
     assert run(go()) == [True, False, False]
@@ -190,7 +195,8 @@ def test_a_new_llamaindex_memory_with_the_same_id_and_uri_sees_earlier_messages(
     from llama_index.core.memory import Memory
 
     uri = f"sqlite+aiosqlite:///{(tmp_path / 'm.db').as_posix()}"
-    tok = lambda text: range(len(text))
+    def tok(text):
+        return range(len(text))
 
     async def go():
         first = Memory.from_defaults(session_id="S1", token_limit=800, tokenizer_fn=tok, async_database_uri=uri)
