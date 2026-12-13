@@ -9,7 +9,5 @@ uploads/
 HELP.md
 Dockerfile
 .dockerignore
-compose.yaml
 .env
 .env.example
-models/

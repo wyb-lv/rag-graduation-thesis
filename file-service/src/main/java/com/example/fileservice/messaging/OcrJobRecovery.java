@@ -1,6 +1,5 @@
 package com.example.fileservice.messaging;
 
-import com.example.fileservice.entities.OcrStatus;
 import com.example.fileservice.repositories.DocumentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

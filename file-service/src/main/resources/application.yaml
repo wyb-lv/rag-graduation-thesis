@@ -7,8 +7,7 @@ spring:
     virtual:
       enabled: true
 
-  # Giá trị mặc định dùng khi chạy từ IDE/mvn với Postgres của compose.yaml
-  # (docker compose up -d postgres; publish ra host cổng 5433 để không đụng Postgres cài sẵn ở 5432).
+  # Giá trị mặc định dùng khi chạy từ IDE/mvn với một Postgres tự chạy ở localhost:5433.
   # Trong container được ghi đè bằng biến môi trường
   # SPRING_DATASOURCE_URL / SPRING_DATASOURCE_USERNAME / SPRING_DATASOURCE_PASSWORD.
   datasource:
@@ -48,11 +47,6 @@ spring:
       # -1 = không giới hạn dung lượng file/request upload
       max-file-size: -1
       max-request-size: -1
-
-  # compose.yaml chứa cả service file-service nên không để Spring Boot tự `docker compose up`
-  docker:
-    compose:
-      enabled: false
 
 server:
   port: 8080

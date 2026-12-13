@@ -1,6 +1,4 @@
 """Chay voi Qdrant that o QDRANT_URL (docker compose up -d). Dung collection tam, khong dong vao collection that."""
-import hashlib
-import json
 import uuid
 from datetime import date
 
@@ -31,24 +29,6 @@ def client():
     except Exception as e:
         pytest.skip(f"Khong ket noi duoc Qdrant {cfg.QDRANT_URL}: {e}")
     return c
-
-
-def legacy_fingerprint(client):
-    name = cfg.QDRANT_LEGACY_COLLECTION
-    if not client.collection_exists(name):
-        return None
-    info = client.get_collection(name)
-    points, _ = client.scroll(name, limit=10_000, with_payload=True, with_vectors=True)
-    data = json.dumps([[p.id, p.payload, p.vector] for p in sorted(points, key=lambda p: p.id)], sort_keys=True)
-    config = json.dumps(info.config.model_dump(mode="json"), sort_keys=True)
-    return info.points_count, hashlib.sha256(data.encode()).hexdigest(), hashlib.sha256(config.encode()).hexdigest()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def legacy_collection_is_untouched(client):
-    before = legacy_fingerprint(client)
-    yield
-    assert legacy_fingerprint(client) == before
 
 
 @pytest.fixture

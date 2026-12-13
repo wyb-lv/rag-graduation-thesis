@@ -56,8 +56,6 @@ QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
 QDRANT_COLLECTION = "quy_dinh"
 # Collection that dau tien: tao o lan embed dau, hoac co san tu truoc khi co alias (qdrant_setup.ensure_alias gan alias vao do).
 QDRANT_INITIAL_COLLECTION = "quy_dinh_hybrid_v4"
-# Collection dense-only cu: app khong con doc hay ghi; chi tests/test_qdrant_hybrid.py kiem tra no khong bi dong toi.
-QDRANT_LEGACY_COLLECTION = "paragraphs"
 DENSE_VECTOR_NAME = "dense"
 BM25_VECTOR_NAME = "bm25"
 EMBED_DIM = 1024

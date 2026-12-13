@@ -1,7 +1,6 @@
 package com.example.fileservice.services;
 
 import com.example.fileservice.entities.Document;
-import com.example.fileservice.entities.OcrStatus;
 import com.example.fileservice.messaging.EmbedJobPublisher;
 import com.example.fileservice.repositories.DocumentRepository;
 import lombok.RequiredArgsConstructor;

@@ -195,7 +195,7 @@ export function RightSidebar() {
                       return group.chunks.map((chunk, chunkIdx) => {
                         const isSelected = chunk.index === activeIndex
                         const baseLabel = chunk.source.dieu || chunk.source.chuong || ''
-                        const rawText = chunk.source.text || chunk.source.previewText
+                        const rawText = chunk.source.text
                         const khoanRange = extractKhoanRange(rawText)
                         const isDuplicateBase = baseLabel ? (baseCounts.get(baseLabel) ?? 0) > 1 : false
 
@@ -266,7 +266,7 @@ export function RightSidebar() {
                     <p className="text-[11px] text-muted leading-snug">
                       {[
                         selectedSource.dieu || selectedSource.chuong,
-                        extractKhoanRange(selectedSource.text || selectedSource.previewText),
+                        extractKhoanRange(selectedSource.text),
                       ]
                         .filter(Boolean)
                         .join(' · ') ||
@@ -291,7 +291,7 @@ export function RightSidebar() {
                       return selectedGroup.chunks.map((chunk, idx) => {
                         const isActive = chunk.index === activeIndex
                         const shortDieu = shortDieus[idx]
-                        const khoanRange = extractKhoanRange(chunk.source.text || chunk.source.previewText)
+                        const khoanRange = extractKhoanRange(chunk.source.text)
                         const isDupDieu = shortDieu ? (shortDieuCounts.get(shortDieu) ?? 0) > 1 : false
                         const pillLabel =
                           !isDupDieu && shortDieu
@@ -350,7 +350,7 @@ export function RightSidebar() {
                       ),
                     }}
                   >
-                    {cleanExcerptText(selectedSource.text || selectedSource.previewText) ||
+                    {cleanExcerptText(selectedSource.text) ||
                       'Không có nội dung xem trước.'}
                   </ReactMarkdown>
                 </div>

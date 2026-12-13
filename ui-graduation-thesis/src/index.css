@@ -232,11 +232,6 @@ button {
   opacity: 0.6;
   cursor: not-allowed;
 }
-.field-error {
-  margin-top: 6px;
-  color: light-dark(#dc2626, #ffb4b4);
-  font-size: 13px;
-}
 .text-link {
   display: inline-block;
   min-height: 32px;
