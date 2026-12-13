@@ -23,9 +23,6 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
 
     List<StoredFile> findAllBy();
 
-    @Query("select d.id from Document d where d.ocrStatus in :statuses and d.ocrQueuedAt is null order by d.id")
-    List<Long> findIdsNotQueued(@Param("statuses") Collection<OcrStatus> statuses);
-
     @Query("select d.id from Document d where d.ocrStatus = com.example.fileservice.entities.OcrStatus.PENDING and (d.ocrQueuedAt is null or d.ocrQueuedAt < :staleBefore) order by d.id")
     List<Long> findIdsPendingForRecovery(@Param("staleBefore") LocalDateTime staleBefore);
 

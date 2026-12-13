@@ -7,14 +7,10 @@ export interface User {
 
 export interface SourceCitation {
   id: string
-  type: 'link' | 'document'
+  type: 'document'
   title: string
   description?: string
-  url?: string
   fileType?: string
-  fileSize?: string
-  pageCount?: number
-  previewText?: string
   text?: string
   score?: number
   documentId?: string | number

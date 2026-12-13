@@ -7,8 +7,6 @@ out/
 *.class
 .mvn/wrapper/maven-wrapper.jar
 node_modules/
-tessdata/
-*.traineddata
 
 # ── File nhạy cảm ──
 .env
