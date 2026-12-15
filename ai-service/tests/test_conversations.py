@@ -246,6 +246,7 @@ async def test_mongo_turns_append_to_one_document_with_a_stable_title(c):
     await c.ensure_indexes()
     await c.ensure_indexes()  # idempotent
     await c.add_turn(SID, "u1", "cau hoi mot", "tra loi mot", "rag")
+    await asyncio.sleep(0.01)  # Mongo luu thoi gian theo mili giay; hai luot trong cung mot ms thi updated_at bang created_at
     await c.add_turn(SID, "u1", "cau hoi hai", "tra loi hai", "clarify")
     assert await c.collection().count_documents({}) == 1
     doc = await c.get(SID, "u1")

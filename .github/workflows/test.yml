@@ -25,7 +25,8 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-      - run: mvn -B test
+      # Maven Central hay trả 429 cho IP của GitHub runner khi cache còn trống; mặc định chỉ thử lại 3 lần (~35 s)
+      - run: mvn -B test -Daether.connector.http.retryHandler.count=8 -Daether.connector.http.retryHandler.intervalMax=60000
 
   ai-service:
     runs-on: ubuntu-latest
