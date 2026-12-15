@@ -23,7 +23,7 @@ Cau hinh tap trung o `app/config.py` (nap `.env` bang `load_dotenv(..., override
 |---|---|---|
 | `GROQ_QWEN_MODEL` | (bat buoc) | ID model Qwen tren Groq, vi du `qwen/qwen3.8-27b` |
 | `GROQ_API_KEY` | (bat buoc) | Groq API key (ten cu `API_KEY` khong con duoc doc) |
-| `GROQ_REASONING_EFFORT` | `none` | Tat reasoning cua Qwen; de trong = khong gui tham so |
+| `GROQ_REASONING_EFFORT` | `low` | Muc reasoning cua Qwen (`none` = tat); de trong = khong gui tham so. Hang so trong `app/config.py`, khong doc tu env |
 | `GROQ_RPM` / `GROQ_TPM` | `30` / `8000` | Gioi han toc do phia client |
 | `GROQ_MAX_RETRIES` | `5` | So lan thu lai khi 429/timeout (backoff mu, ton trong `Retry-After`) |
 | (viet lai cau hoi) | luon chay | Qwen viet lai cau tim kiem; dense + bm25 tim cho ca hai cau, RRF mot lan tren moi danh sach (gop trung theo id) truoc khi rerank. Them mot lan goi Groq moi cau hoi RAG (cau hoi cho buoc nay toi da `QUERY_REWRITE_TIMEOUT_S`, mac dinh 6 s, tinh ca ket noi va thu lai; 429 / mat ket noi duoc thu lai mot lan sau 1 s, timeout thi khong); loi thi tim mot cau nhu cu |
@@ -68,7 +68,7 @@ Cau hinh tap trung o `app/config.py` (nap `.env` bang `load_dotenv(..., override
 | `STT_LANGUAGE` / `STT_VAD_ENERGY_THRESHOLD_DB` | `vi` / `-38.0` | Ngon ngu nhan dien & nguong nang luong VAD (dBFS) |
 | `TTS_PROVIDER` / `EDGE_TTS_ENABLED` / `TTS_VOICE` / `TTS_RATE` | `elevenlabs` / `false` / `vi-VN-HoaiMyNeural` / `+0%` | Provider TTS (`elevenlabs` \| `google` \| `edge`), giong doc & toc do |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_TTS_MODEL` / `ELEVENLABS_VOICE_ID` | (nen co) / `eleven_flash_v2_5` / `pNInz6obpgDQGcFmaJgB` | Cau hinh ElevenLabs TTS/STT; thieu key hoac loi thi TTS fallback Google TTS (va Edge-TTS neu bat) |
-| `VOICE_TOP_K` / `VOICE_DENSE_MIN_SCORE` / `VOICE_MAX_TOKENS` | `4` / `0.55` / `320` | Tham so Voice RAG Fast-Path chi ap dung cho `/call/turn` |
+| `VOICE_TOP_K` / `VOICE_DENSE_MIN_SCORE` / `VOICE_MAX_TOKENS` | `4` / `0.55` / `1024` | Tham so Voice RAG Fast-Path chi ap dung cho `/call/turn` |
 | `MAX_AUDIO_BYTES` / `CALL_GREETING_TEXT` | `5242880` / loi chao mac dinh | Gioi han file audio upload (5 MB) va cau chao `/call/greeting` |
 
 Base URL mac dinh: `http://localhost:8000`

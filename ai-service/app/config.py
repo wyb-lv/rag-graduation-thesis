@@ -193,7 +193,7 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 # Bat buoc: ID model Qwen tren Groq, vi du qwen/qwen3.8-27b (doc console.groq.com/docs/models).
 GROQ_QWEN_MODEL = os.environ.get("GROQ_QWEN_MODEL")
 # "none" tat reasoning (Qwen tren Groq ho tro none/default/low/medium/high). "" = khong gui tham so.
-GROQ_REASONING_EFFORT = "none"
+GROQ_REASONING_EFFORT = "low"
 GROQ_MAX_TOKENS = 1024
 GROQ_TEMPERATURE = 0.0
 GROQ_TIMEOUT = 60.0
@@ -233,7 +233,7 @@ ELEVENLABS_VOICE_ID = _env("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB")
 # Voice call RAG fast-path (chi ap dung cho /call/turn, khong anh huong /ask va /ask/stream)
 VOICE_TOP_K = _env("VOICE_TOP_K", 4, int)
 VOICE_DENSE_MIN_SCORE = _env("VOICE_DENSE_MIN_SCORE", 0.55, float)
-VOICE_MAX_TOKENS = _env("VOICE_MAX_TOKENS", 320, int)
+VOICE_MAX_TOKENS = _env("VOICE_MAX_TOKENS", 1024, int)  # gom ca token reasoning (~250 o muc "low"); do dai noi do prompt giu
 
 # Giới hạn dung lượng file âm thanh tối đa (5MB ~ 2.5 phút WAV 16kHz) để chống tràn RAM/OOM
 MAX_AUDIO_BYTES = _env("MAX_AUDIO_BYTES", 5 * 1024 * 1024, int)
