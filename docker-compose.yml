@@ -393,7 +393,7 @@ services:
 
   # Cổng vào duy nhất: reverse proxy, cân bằng tải, rate limit theo IP (nginx/default.conf.template).
   nginx:
-    image: nginx:1.28-alpine
+    build: ./nginx   # template cấu hình nằm trong image, sửa xong chạy lại với --build
     container_name: hsu-nginx
     restart: unless-stopped
     depends_on:
@@ -405,8 +405,6 @@ services:
       AUTH_RPS: ${AUTH_RPS:-5}
     ports:
       - "${GATEWAY_PORT:-9090}:80"
-    volumes:
-      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
 
 # Cấu hình vLLM của paddleocr-vlm-server (--backend_config). vLLM chiếm trước `gpu-memory-utilization` x tổng VRAM lúc khởi động, nên phải chia
 # với ai-service (model embedding + reranker) dùng chung GPU: PaddleOCR khuyến nghị 0.7 cho RTX 3060 12GB; model 0.9B bf16 riêng đã ~1.9GB.

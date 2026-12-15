@@ -26,6 +26,13 @@ server {
     proxy_set_header Host $http_host;   # giữ cả cổng: Swagger UI dựng URL server từ Host
     proxy_set_header X-Forwarded-For $remote_addr;   # ghi đè chứ không nối thêm, client không tự giả IP được
 
+    # HEALTHCHECK trong nginx/Dockerfile: chỉ hỏi chính nginx, không qua api-gateway, không tính vào giới hạn tốc độ.
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok";
+    }
+
     error_page 429 @rate_limited;
     location @rate_limited {
         # FE chạy ở origin khác: response 429 thiếu header này thì trình duyệt chặn và FE chỉ thấy "Failed to fetch".
