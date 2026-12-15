@@ -25,6 +25,8 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
+          # mặc định key cache băm mọi pom.xml của repo nên 4 service chung một cache, chỉ chứa thư viện của job xong trước
+          cache-dependency-path: ${{ matrix.service }}/pom.xml
       # Maven Central hay trả 429 cho IP của GitHub runner khi cache còn trống; mặc định chỉ thử lại 3 lần (~35 s)
       - run: mvn -B test -Daether.connector.http.retryHandler.count=8 -Daether.connector.http.retryHandler.intervalMax=60000
 
