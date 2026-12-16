@@ -92,9 +92,9 @@ async def lifespan(app):
     if not (cfg.GEMINI_API_KEY and cfg.ROUTER_MODEL):
         log.warning("thieu GEMINI_API_KEY / GEMINI_MODEL: router se loi o moi request va cau hoi di thang vao RAG")
     try:
-        session.get_store()  # nap LlamaIndex + tao engine SQLite luc khoi dong, khong doi den request dau tien
+        await session.store()  # nap LangGraph + index TTL MongoDB luc khoi dong, khong doi den request dau tien
     except Exception as e:  # service van khoi dong; request dau tien se thu lai
-        log.warning("khong khoi tao duoc session store (%s): se thu lai o request dau tien", type(e).__name__)
+        log.warning("khong khoi tao duoc session store (%s): kiem tra MONGODB_URI, se thu lai o request dau tien", type(e).__name__)
     try:
         await conversations.ensure_indexes()
     except Exception as e:  # service van khoi dong; ghi luot hoi dap se loi (va chi ghi log) cho den khi MongoDB len
@@ -106,6 +106,7 @@ async def lifespan(app):
         yield
     finally:
         try:
+            session.close()
             await conversations.close()
         finally:
             try:

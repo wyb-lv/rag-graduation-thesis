@@ -164,9 +164,7 @@ ROUTER_HISTORY_MSG_CHARS = 1500
 ROUTER_CACHE_SIZE = 512
 ROUTER_CACHE_TTL_S = 3600
 
-# ---- Session (session.py): lich su hoi thoai ngan han theo session_id (LlamaIndex Memory). Luon bat ----
-SESSION_STORE = _env("SESSION_STORE", "memory")  # memory: SQLite trong RAM, mat khi restart | sqlite: file, can volume
-SESSION_DB_URI = _env("SESSION_DB_URI", "")  # vd sqlite+aiosqlite:////data/sessions/sessions.db (chi khi SESSION_STORE=sqlite)
+# ---- Session (session.py): lich su hoi thoai ngan han theo session_id (LangGraph checkpointer tren MongoDB). Luon bat ----
 SESSION_TTL_S = _env("SESSION_TTL_S", 1800, int)
 SESSION_MAX_SESSIONS = _env("SESSION_MAX_SESSIONS", 200, int)
 SESSION_MAX_TURNS = _env("SESSION_MAX_TURNS", 6, int)
@@ -183,10 +181,6 @@ MONGODB_TIMEOUT_MS = _env("MONGODB_TIMEOUT_MS", 2000, int)  # Mongo chet thi moi
 CONVERSATIONS_LIST_MAX = 200
 CONVERSATION_TITLE_CHARS = 80  # tieu de = cau hoi dau tien, bi cat
 
-if SESSION_STORE not in ("memory", "sqlite"):
-    raise ValueError(f"SESSION_STORE phai la 'memory' hoac 'sqlite', nhan duoc '{SESSION_STORE}'")
-if SESSION_STORE == "sqlite" and not SESSION_DB_URI.startswith("sqlite+aiosqlite:"):
-    raise ValueError("SESSION_STORE=sqlite can SESSION_DB_URI dang sqlite+aiosqlite:///duong/dan/sessions.db")
 
 # ---- Groq ----
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
