@@ -68,9 +68,31 @@ def gateway_identity(monkeypatch):
     monkeypatch.setattr(identity, "_now", lambda: FIXED_NOW)
 
 
-def signed(user_id, role="USER", ts=FIXED_NOW, key=TEST_SIGNING_KEY):
+def internal_token(monkeypatch):
+    """Header X-Internal-Token cua service noi bo (file-service)."""
+    from app import config as cfg
+
+    monkeypatch.setattr(cfg, "INTERNAL_TOKEN", "test-internal-token")
+    return {"X-Internal-Token": "test-internal-token"}
+
+
+# moi kho co that + nhan kho ma cac test dung cho tham so `kho`
+ALL_STORES = ["hoc_vu", "nghien_cuu", "giang_vien_nhan_su", "nghiep_vu_noi_bo", "tuyen_sinh", "ok"]
+
+
+@pytest.fixture
+def all_stores(monkeypatch):
+    """Cho test kiem hanh vi pipeline chu khong kiem quyen: nguoi goi doc duoc moi kho (quyen kho: test_store_access.py)."""
+    from app import identity
+
+    real = identity.profile
+    monkeypatch.setattr(identity, "profile", lambda headers: (ALL_STORES, real(headers)[1]))
+
+
+def signed(user_id, role="STUDENT", ts=FIXED_NOW, key=TEST_SIGNING_KEY, stores="", cohort=""):
     """Header danh tinh nhu api-gateway gan sau khi xac thuc token."""
     from app import identity
 
     return {"X-User-Id": user_id, "X-User-Name": user_id, "X-User-Role": role, "X-Department-Id": "1",
-            "X-User-Ts": str(ts), "X-User-Sig": identity.sign(key, user_id, user_id, role, "1", ts)}
+            "X-User-Stores": stores, "X-User-Cohort": cohort,
+            "X-User-Ts": str(ts), "X-User-Sig": identity.sign(key, user_id, user_id, role, "1", ts, stores, "", cohort)}

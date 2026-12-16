@@ -65,7 +65,7 @@ class AccountApiIntegrationTest {
 
     private static String createBody(String username, String email) {
         return """
-                {"username":"%s","email":"%s","departmentId":2,"position":"Giảng viên","role":"USER","tempPassword":"Temp@1234"}
+                {"username":"%s","email":"%s","departmentId":2,"position":"Giảng viên","role":"STUDENT","tempPassword":"Temp@1234"}
                 """.formatted(username, email);
     }
 
@@ -89,7 +89,7 @@ class AccountApiIntegrationTest {
 
     @Test
     void nonAdminRoles_403_onEveryEndpoint() throws Exception {
-        for (String role : new String[]{"USER"}) {
+        for (String role : new String[]{"STUDENT"}) {
             for (var req : new MockHttpServletRequestBuilder[]{
                     get("/api/accounts"),
                     post("/api/accounts").content(createBody("x", "x@hsu.edu.vn")),
@@ -107,7 +107,7 @@ class AccountApiIntegrationTest {
         for (String path : new String[]{"/api/accounts/", "/api/accounts;x=1", "//api/accounts", "/api/accounts/me/", "/api/accounts/nope/deeper"}) {
             mvc.perform(get(path)).andExpect(status().is4xxClientError());
         }
-        mvc.perform(as("USER", 5, get("/api/accounts/nope/deeper"))).andExpect(status().isForbidden());
+        mvc.perform(as("STUDENT", 5, get("/api/accounts/nope/deeper"))).andExpect(status().isForbidden());
     }
 
     // ── Chữ ký danh tính: header tự đặt khi gọi thẳng vào dịch vụ không có tác dụng ──────────────
@@ -123,7 +123,7 @@ class AccountApiIntegrationTest {
         // chữ ký cũ nhưng đổi role thành ADMIN
         mvc.perform(get("/api/accounts").header("X-User-Id", 5).header("X-User-Name", "user5").header("X-User-Role", "ADMIN")
                         .header("X-Department-Id", "1").header("X-User-Ts", now)
-                        .header("X-User-Sig", GatewayIdentity.sign(KEY, "5", "user5", "USER", "1", now)))
+                        .header("X-User-Sig", GatewayIdentity.sign(KEY, "5", "user5", "STUDENT", "1", now)))
                 .andExpect(status().isUnauthorized());
         // chữ ký hết hạn (bắt được rồi phát lại sau đó)
         mvc.perform(signed("ADMIN", adminId, now - 120, KEY, get("/api/accounts"))).andExpect(status().isUnauthorized());
@@ -160,7 +160,7 @@ class AccountApiIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.username").value("alice"))
                 .andExpect(jsonPath("$.position").value("Giảng viên"))
-                .andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.role").value("STUDENT"))
                 .andExpect(jsonPath("$.active").value(true))
                 .andExpect(jsonPath("$.mustChangePassword").value(true))
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
@@ -186,7 +186,7 @@ class AccountApiIntegrationTest {
     @Test
     void create_invalidBody_400() throws Exception {
         mvc.perform(asAdmin(post("/api/accounts")).content("""
-                {"username":"a b","email":"not-an-email","departmentId":2,"role":"USER","tempPassword":"short"}"""))
+                {"username":"a b","email":"not-an-email","departmentId":2,"role":"STUDENT","tempPassword":"short"}"""))
                 .andExpect(status().isBadRequest());
         mvc.perform(asAdmin(post("/api/accounts")).content("""
                 {"username":"bad_role","email":"r@hsu.edu.vn","departmentId":2,"role":"ROOT","tempPassword":"Temp@1234"}"""))
@@ -196,9 +196,9 @@ class AccountApiIntegrationTest {
     // ── Danh sách ──────────────────────────────────────────────────────────────
 
     private void seedMany() {
-        users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.USER, true));
-        users.save(user("emp2", "emp2@hsu.edu.vn", 2L, UserRole.USER, true));
-        users.save(user("emp3", "emp3@hsu.edu.vn", 2L, UserRole.USER, false));
+        users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.STUDENT, true));
+        users.save(user("emp2", "emp2@hsu.edu.vn", 2L, UserRole.STUDENT, true));
+        users.save(user("emp3", "emp3@hsu.edu.vn", 2L, UserRole.STUDENT, false));
     }
 
     @Test
@@ -225,7 +225,7 @@ class AccountApiIntegrationTest {
         mvc.perform(asAdmin(get("/api/accounts")).param("active", "false"))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].username").value("emp3"));
-        mvc.perform(asAdmin(get("/api/accounts")).param("departmentId", "2").param("role", "USER").param("active", "true"))
+        mvc.perform(asAdmin(get("/api/accounts")).param("departmentId", "2").param("role", "STUDENT").param("active", "true"))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].username").value("emp2"));
     }
@@ -240,7 +240,7 @@ class AccountApiIntegrationTest {
 
     @Test
     void update_changesEditableFields() throws Exception {
-        long id = users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.USER, true)).getId();
+        long id = users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.STUDENT, true)).getId();
 
         mvc.perform(asAdmin(put("/api/accounts/" + id)).content("""
                 {"email":"new@hsu.edu.vn","departmentId":7,"position":"Trưởng khoa","role":"ADMIN"}"""))
@@ -254,30 +254,30 @@ class AccountApiIntegrationTest {
 
     @Test
     void update_keepingOwnEmail_isNotConflict() throws Exception {
-        long id = users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.USER, true)).getId();
+        long id = users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.STUDENT, true)).getId();
 
         mvc.perform(asAdmin(put("/api/accounts/" + id)).content("""
-                {"email":"emp1@hsu.edu.vn","departmentId":3,"role":"USER"}""")).andExpect(status().isOk());
+                {"email":"emp1@hsu.edu.vn","departmentId":3,"role":"STUDENT"}""")).andExpect(status().isOk());
     }
 
     @Test
     void update_emailOfAnotherUser_409() throws Exception {
-        long id = users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.USER, true)).getId();
+        long id = users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.STUDENT, true)).getId();
 
         mvc.perform(asAdmin(put("/api/accounts/" + id)).content("""
-                {"email":"admin@hsu.edu.vn","departmentId":1,"role":"USER"}""")).andExpect(status().isConflict());
+                {"email":"admin@hsu.edu.vn","departmentId":1,"role":"STUDENT"}""")).andExpect(status().isConflict());
     }
 
     @Test
     void update_unknownId_404() throws Exception {
         mvc.perform(asAdmin(put("/api/accounts/99999")).content("""
-                {"email":"a@hsu.edu.vn","departmentId":1,"role":"USER"}""")).andExpect(status().isNotFound());
+                {"email":"a@hsu.edu.vn","departmentId":1,"role":"STUDENT"}""")).andExpect(status().isNotFound());
     }
 
     // ── Vô hiệu hóa / kích hoạt ────────────────────────────────────────────────
 
     private long newEmployee() {
-        return users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.USER, true)).getId();
+        return users.save(user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.STUDENT, true)).getId();
     }
 
     @Test
@@ -308,7 +308,7 @@ class AccountApiIntegrationTest {
     @Test
     void deactivate_doesNotTouchOtherUsers() throws Exception {
         long id = newEmployee();
-        long otherId = users.save(user("emp2", "emp2@hsu.edu.vn", 1L, UserRole.USER, true)).getId();
+        long otherId = users.save(user("emp2", "emp2@hsu.edu.vn", 1L, UserRole.STUDENT, true)).getId();
 
         mvc.perform(asAdmin(patch("/api/accounts/" + id + "/status")).content("{\"active\":false}")).andExpect(status().isOk());
 
@@ -357,7 +357,7 @@ class AccountApiIntegrationTest {
     // ── Tự phục vụ (mọi role) ──────────────────────────────────────────────────
 
     private MockHttpServletRequestBuilder asEmployee(MockHttpServletRequestBuilder b, long id) {
-        return as("USER", id, b);
+        return as("STUDENT", id, b);
     }
 
     @Test
@@ -380,7 +380,7 @@ class AccountApiIntegrationTest {
 
     @Test
     void changePassword_byNonAdmin_updatesHashAndClearsMustChange() throws Exception {
-        User u = user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.USER, true);
+        User u = user("emp1", "emp1@hsu.edu.vn", 1L, UserRole.STUDENT, true);
         u.setMustChangePassword(true);
         long id = users.save(u).getId();
 
@@ -443,7 +443,7 @@ class AccountApiIntegrationTest {
 
     @Test
     void signatureMatchesTheVectorSharedWithGatewayAndFileService() {
-        assertThat(GatewayIdentity.sign("test-signing-key", "7", "bob", "ADMIN", "1", 1700000000L))
-                .isEqualTo("9a3fb5b3fda3f30317e5d33e917f288044df15ea27ed6ce3363ec4f544ec7a45");
+        assertThat(GatewayIdentity.sign("test-signing-key", "7", "bob", "ADMIN", "1", "hoc_vu,nghien_cuu", "hoc_vu", "2023", 1700000000L))
+                .isEqualTo("3c4aa15d46a9077222dbbe256333966645375a0f4dd8c6e0d27b9559458d0522");
     }
 }

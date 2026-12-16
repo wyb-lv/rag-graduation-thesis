@@ -16,17 +16,18 @@ Model embedding va reranker nap ngay khi server khoi dong (thread nen) va nam tr
 request sau. Request toi khi dang nap se cho nap xong roi chay tiep. GET /health -> "models": pending/ready/error.
 """
 import asyncio
+import hmac
 import json
 import logging
 import threading
 import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
@@ -194,7 +195,8 @@ class _Turn:
     sid: Optional[str] = None
     user_id: Optional[str] = None  # X-User-Id do gateway gan; None = khong xac thuc
     khoa: Optional[int] = None
-    kho: Optional[str] = None
+    kho: Optional[str] = None  # kho client chon de thu hep (khong mo rong duoc)
+    stores: List[str] = field(default_factory=list)  # kho se duoc tim: kho duoc doc ∩ kho client chon
 
 
 def _valid_facts(raw):
@@ -219,14 +221,17 @@ async def _begin(payload, request):
     if t.sid is None:
         raise HTTPException(status_code=400, detail="session_id phai la UUID")
     t.user_id = identity.verified_user_id(request.headers)
+    allowed, cohort = identity.profile(request.headers)
     key = session.key_for(t.sid, t.user_id)
     try:
         t.session = await (await session.store()).open(key, reset=payload.reset)
     except Exception as e:  # loi session store khong duoc lam hong cau hoi: tra loi khong co lich su, chi ghi loai loi
         log.warning("session %s: khong mo duoc session (%s), tra loi khong co lich su", session.digest(key), type(e).__name__)
     stored = _valid_facts(t.session.facts) if t.session else {}
-    t.khoa = payload.khoa if payload.khoa is not None else stored.get("khoa")
+    # khoa trong ho so thang body; ho so khong co thi gia tri client gui chi lam hep pham vi
+    t.khoa = cohort or (payload.khoa if payload.khoa is not None else stored.get("khoa"))
     t.kho = payload.kho or stored.get("kho")
+    t.stores = [s for s in allowed if not t.kho or s == t.kho]
     return t
 
 
@@ -280,7 +285,7 @@ async def _plan(t):
 
 
 def _pipeline_kwargs(t, payload):
-    return dict(top_k=payload.top_k, kho=t.kho, reference_date=payload.reference_date, khoa=t.khoa,
+    return dict(top_k=payload.top_k, stores=t.stores, reference_date=payload.reference_date, khoa=t.khoa,
                 loai_van_ban=payload.loai_van_ban)
 
 
@@ -465,14 +470,33 @@ async def delete_conversation(session_id: str, request: Request):
     return {"session_id": sid, "message": "Da xoa cuoc hoi thoai."}
 
 
+# ── Quyền cho các đường ghi chỉ mục ──
+# Gateway chỉ cho ADMIN vào /api/ai/embed/**; kiểm lại ở đây vì gọi thẳng vào cổng của ai-service thì không qua gateway.
+
+def _require_internal(request: Request):
+    """Chỉ service nội bộ (file-service) mang X-Internal-Token. Chưa cấu hình token thì từ chối hết."""
+    given = request.headers.get("X-Internal-Token", "")
+    if not (cfg.INTERNAL_TOKEN and hmac.compare_digest(given.encode("utf-8"), cfg.INTERNAL_TOKEN.encode("utf-8"))):
+        raise HTTPException(status_code=401, detail="Thieu hoac sai X-Internal-Token")
+
+
+def _require_admin(request: Request):
+    if identity.verified_user_id(request.headers) is None or request.headers.get("X-User-Role") != "ADMIN":
+        _require_internal(request)
+
+
 # ── Embed endpoints ──────────────────────────────────────────────────────────
+
+class StoreChange(BaseModel):
+    kho: str = Field(..., pattern=r"^[a-z0-9_-]{1,50}$")
+
 
 class EmbedRequest(BaseModel):
     """Yêu cầu embed một tài liệu vào Qdrant."""
     document_id: int = Field(..., description="ID tài liệu trong file-service")
     text: str = Field(..., min_length=1, description="Toàn bộ văn bản đã OCR")
     source: str = Field(..., min_length=1, description="Tên tài liệu hiển thị (VD: Quy chế 2024)")
-    kho: Optional[str] = Field(default=None, description="Nhãn kho (VD: tuyen_sinh)")
+    kho: Optional[str] = Field(default=None, description="Mã kho (hoc_vu, nghien_cuu, ...); bỏ trống thì không ai đọc được đoạn này")
     hieu_luc_tu: Optional[str] = Field(default=None, description="Ngày hiệu lực từ ISO-8601")
     hieu_luc_den: Optional[str] = Field(default=None, description="Ngày hiệu lực đến ISO-8601")
 
@@ -484,7 +508,7 @@ class EmbedResponse(BaseModel):
     message: str
 
 
-@app.post("/embed", response_model=EmbedResponse, summary="Embed tài liệu vào Qdrant")
+@app.post("/embed", response_model=EmbedResponse, summary="Embed tài liệu vào Qdrant", dependencies=[Depends(_require_admin)])
 def embed_document(payload: EmbedRequest):
     """Embed văn bản của một tài liệu vào Qdrant để phục vụ RAG.
 
@@ -512,7 +536,7 @@ def embed_document(payload: EmbedRequest):
         raise HTTPException(status_code=500, detail=f"Lỗi embed: {e}")
 
 
-@app.post("/reindex", summary="Dựng lại chỉ mục sang collection mới rồi đổi alias")
+@app.post("/reindex", summary="Dựng lại chỉ mục sang collection mới rồi đổi alias", dependencies=[Depends(_require_admin)])
 def reindex():
     """Sao chép toàn bộ đoạn sang collection mới (embed lại từ `text`), kiểm số điểm rồi trỏ alias sang nó.
 
@@ -524,7 +548,17 @@ def reindex():
         raise HTTPException(status_code=500, detail=f"Lỗi dựng lại chỉ mục: {e}")
 
 
-@app.delete("/embed/{document_id}", summary="Xóa vector của tài liệu khỏi Qdrant")
+@app.put("/embed/{document_id}/kho", summary="Đổi kho của tài liệu trong Qdrant (file-service gọi)", dependencies=[Depends(_require_internal)])
+def set_document_store(document_id: int, payload: StoreChange):
+    try:
+        embed_service.sync_stores({document_id: payload.kho})
+    except Exception as e:
+        log.error("khong doi duoc kho cua tai lieu %d (%s)", document_id, type(e).__name__)
+        raise HTTPException(status_code=500, detail="Khong cap nhat duoc chi muc")
+    return {"document_id": document_id, "kho": payload.kho}
+
+
+@app.delete("/embed/{document_id}", summary="Xóa vector của tài liệu khỏi Qdrant", dependencies=[Depends(_require_admin)])
 def delete_document_vectors(document_id: int):
     """Xóa toàn bộ vector liên quan đến `document_id` khỏi Qdrant.
 

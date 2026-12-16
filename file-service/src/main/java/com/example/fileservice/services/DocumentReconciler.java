@@ -5,6 +5,8 @@ import com.example.fileservice.repositories.DocumentRepository;
 import com.example.fileservice.repositories.DocumentRepository.StoredFile;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -16,17 +18,26 @@ import java.util.Set;
  * Ràng buộc: file trên SeaweedFS là nguồn gốc, văn bản OCR (cột extracted_text), chunk và vector Qdrant chỉ là dữ liệu dẫn xuất,
  * không được sống lâu hơn file. Xóa qua API đã dọn ngay (DocumentService.deleteDocument); lớp này lo các đường còn lại:
  * file bị xóa thẳng trên SeaweedFS (Filer UI, S3 client), và job DELETE gửi sang ai-service bị mất.
- * Mỗi lượt: tài liệu mất object thì xóa như xóa qua API, rồi gửi PRUNE để ai-service xóa vector không còn tài liệu nào.
+ * Mỗi lượt: tài liệu mất object thì xóa như xóa qua API, rồi gửi PRUNE để ai-service xóa vector không còn tài liệu nào
+ * (ai-service cũng nhân đó đọc lại kho của từng tài liệu và sửa payload `kho` nào lệch với DB).
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class DocumentReconciler {
+public class DocumentReconciler implements ApplicationRunner {
+
+    static final String DEFAULT_STORE = "hoc_vu";
 
     private final DocumentRepository documents;
     private final FileStorageService storage;
     private final DocumentService documentService;
     private final EmbedJobPublisher embedJobs;
+
+    @Override
+    public void run(ApplicationArguments args) {
+        int assigned = documents.assignStoreWhereMissing(DEFAULT_STORE);
+        if (assigned > 0) log.info("Đã đưa {} tài liệu chưa có kho vào kho {}", assigned, DEFAULT_STORE);
+    }
 
     @Scheduled(initialDelayString = "${reconcile.initial-delay}", fixedDelayString = "${reconcile.interval}")
     public void reconcile() {

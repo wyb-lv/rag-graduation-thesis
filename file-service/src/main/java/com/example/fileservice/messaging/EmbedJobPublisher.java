@@ -30,10 +30,11 @@ public class EmbedJobPublisher {
      *
      * @param documentId ID tài liệu
      * @param source     Tên tài liệu (title)
+     * @param store      Kho của tài liệu, ghi vào payload `kho`
      */
-    public void publish(Long documentId, String source) {
+    public void publish(Long documentId, String source, String store) {
         try {
-            EmbedJobMessage msg = new EmbedJobMessage(documentId, source, null, null, null);
+            EmbedJobMessage msg = new EmbedJobMessage(documentId, source, store, null, null);
             rabbitTemplate.convertAndSend(EMBED_EXCHANGE, EMBED_ROUTING_KEY, msg);
             log.info("Đã gửi embed job cho tài liệu {}", documentId);
         } catch (Exception e) {

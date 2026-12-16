@@ -20,4 +20,7 @@ message TokenValidationResponse {
   string role = 4;
   int64 department_id = 5;
   string error_message = 6;
+  repeated string read_stores = 7;    // kho tài liệu được hỏi đáp
+  repeated string manage_stores = 8;  // kho tài liệu được quản lý
+  int32 cohort = 9;                   // khóa của sinh viên; 0 = không có
 }

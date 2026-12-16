@@ -50,9 +50,9 @@ def test_default_legs_are_dense_and_bm25():
 
 def test_default_config_sends_the_expected_hybrid_request(stub, monkeypatch):
     monkeypatch.setattr(cfg, "HYBRID_LEGS", ("dense", "bm25"))
-    qm.retrieve("cau hoi", kho="K", reference_date=date(2025, 6, 1), khoa=2024)
+    qm.retrieve("cau hoi", stores=["K"], reference_date=date(2025, 6, 1), khoa=2024)
 
-    flt = qm.build_filter("K", date(2025, 6, 1), 2024)
+    flt = qm.build_filter(["K"], date(2025, 6, 1), 2024)
     ef = models.SearchParams(hnsw_ef=cfg.HNSW_EF)
     [(collection, kwargs)] = stub.qdrant.calls
     assert collection == cfg.QDRANT_COLLECTION
@@ -73,9 +73,9 @@ def test_default_config_sends_the_expected_hybrid_request(stub, monkeypatch):
 def test_the_same_filter_reaches_every_leg(stub, monkeypatch, legs):
     monkeypatch.setattr(cfg, "HYBRID_LEGS", legs)
     qm.retrieve(
-        "Điều 15 học bổng", kho="K", reference_date=date(2025, 6, 1), khoa=2024, loai_van_ban=["thong_bao"]
+        "Điều 15 học bổng", stores=["K"], reference_date=date(2025, 6, 1), khoa=2024, loai_van_ban=["thong_bao"]
     )
-    flt = qm.build_filter("K", date(2025, 6, 1), 2024, ["thong_bao"])
+    flt = qm.build_filter(["K"], date(2025, 6, 1), 2024, ["thong_bao"])
     [(_, kwargs)] = stub.qdrant.calls
     if len(legs) == 1:  # một nhánh: truy vấn thẳng, không có prefetch
         assert "prefetch" not in kwargs and kwargs["query_filter"] == flt

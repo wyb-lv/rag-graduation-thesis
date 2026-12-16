@@ -4,6 +4,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import internal_token
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient, models
 
@@ -131,12 +132,13 @@ def test_reindex_without_any_collection_is_an_error(qdrant):
 
 
 def test_reindex_endpoint_reports_the_swap_or_a_500(monkeypatch):
+    INTERNAL = internal_token(monkeypatch)
     client = TestClient(api.app)
     monkeypatch.setattr(embed_service, "reindex", lambda: {"old": "a", "new": "b", "points": 3})
-    assert client.post("/reindex").json() == {"old": "a", "new": "b", "points": 3}
+    assert client.post("/reindex", headers=INTERNAL).json() == {"old": "a", "new": "b", "points": 3}
 
     def boom():
         raise RuntimeError("qdrant down")
 
     monkeypatch.setattr(embed_service, "reindex", boom)
-    assert client.post("/reindex").status_code == 500
+    assert client.post("/reindex", headers=INTERNAL).status_code == 500

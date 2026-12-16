@@ -64,9 +64,9 @@ def test_empty_sparse_query_falls_back_to_dense_prefetch_only(stub):
 
 
 def test_filter_has_kho_and_effective_date_range():
-    flt = qm.build_filter(kho="Khoa CNTT", reference_date=date(2025, 6, 1))
+    flt = qm.build_filter(stores=["Khoa CNTT"], reference_date=date(2025, 6, 1))
     kho, tu, den = flt.must
-    assert kho.key == "kho" and kho.match.value == "Khoa CNTT"
+    assert kho.key == "kho" and kho.match.any == ["Khoa CNTT"]
     ref = datetime(2025, 6, 1)
     assert tu.should[1].key == "hieu_luc_tu" and tu.should[1].range.lte == ref
     assert den.should[1].key == "hieu_luc_den" and den.should[1].range.gte == ref

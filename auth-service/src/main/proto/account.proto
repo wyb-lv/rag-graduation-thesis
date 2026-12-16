@@ -43,4 +43,7 @@ message AccountInfo {
   int32 token_version = 5;
   bool active = 6;
   bool must_change_password = 7;
+  int32 cohort = 8;                    // khóa của sinh viên; 0 = không có
+  repeated string read_stores = 9;     // kho được hỏi đáp (role_store_grant READ)
+  repeated string manage_stores = 10;  // kho được upload / xóa / embed lại (MANAGE)
 }

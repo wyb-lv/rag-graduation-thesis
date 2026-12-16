@@ -1,4 +1,5 @@
 import pytest
+from conftest import internal_token
 
 from app.ingest import embed_service
 
@@ -65,7 +66,7 @@ def test_delete_embed_endpoint_returns_500_when_qdrant_fails(monkeypatch):
             raise RuntimeError("qdrant down")
 
     monkeypatch.setattr(embed_service, "_get_qdrant", lambda: BoomQdrant())
-    resp = TestClient(api.app).delete("/embed/7")
+    resp = TestClient(api.app).delete("/embed/7", headers=internal_token(monkeypatch))
     assert resp.status_code == 500
 
 

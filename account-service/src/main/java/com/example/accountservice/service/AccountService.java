@@ -56,6 +56,7 @@ public class AccountService {
                 .departmentId(req.departmentId())
                 .position(req.position())
                 .role(req.role())
+                .cohort(req.cohort())
                 .mustChangePassword(true)
                 .build();
         User saved = save(user);
@@ -85,7 +86,7 @@ public class AccountService {
             }
         }
         try {
-            if (users.updateProfile(id, email, req.departmentId(), req.position(), req.role()) == 0) {
+            if (users.updateProfile(id, email, req.departmentId(), req.position(), req.role(), req.cohort()) == 0) {
                 throw new AccountNotFoundException();
             }
         } catch (DataIntegrityViolationException e) {
@@ -93,12 +94,13 @@ public class AccountService {
         }
         // Ghi các trường đổi (role, đơn vị cũ → mới); email chỉ ghi là có đổi, không ghi giá trị
         String changes = (diff("role", user.getRole(), req.role()) + diff("departmentId", user.getDepartmentId(), req.departmentId())
-                + diff("position", user.getPosition(), req.position())
+                + diff("position", user.getPosition(), req.position()) + diff("cohort", user.getCohort(), req.cohort())
                 + (email.equalsIgnoreCase(user.getEmail()) ? "" : " email=changed")).trim();
         user.setEmail(email);
         user.setDepartmentId(req.departmentId());
         user.setPosition(req.position());
         user.setRole(req.role());
+        user.setCohort(req.cohort());
         Audit.log("account.update", target(id), changes.isEmpty() ? "no-change" : changes);
         return AccountResponse.from(user);
     }

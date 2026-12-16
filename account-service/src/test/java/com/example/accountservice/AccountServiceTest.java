@@ -43,12 +43,12 @@ class AccountServiceTest {
     }
 
     private static CreateAccountRequest createReq() {
-        return new CreateAccountRequest("alice", "alice@hsu.edu.vn", 1L, "Giảng viên", UserRole.USER, "Temp@1234");
+        return new CreateAccountRequest("alice", "alice@hsu.edu.vn", 1L, "Giảng viên", UserRole.STUDENT, "Temp@1234", null);
     }
 
     private User existing(long id) {
         return User.builder().id(id).username("bob").email("bob@hsu.edu.vn").passwordHash("hash(Old@12345)")
-                .departmentId(1L).role(UserRole.USER).tokenVersion(3).build();
+                .departmentId(1L).role(UserRole.STUDENT).tokenVersion(3).build();
     }
 
     private static void assertStatus(Throwable t, HttpStatus expected) {
@@ -108,9 +108,9 @@ class AccountServiceTest {
     void update_changesFieldsButNotUsername() {
         var user = existing(2);
         when(users.findById(2L)).thenReturn(Optional.of(user));
-        when(users.updateProfile(2L, "new@hsu.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN)).thenReturn(1);
+        when(users.updateProfile(2L, "new@hsu.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN, null)).thenReturn(1);
 
-        var res = service.update(2, new UpdateAccountRequest("New@HSU.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN), 1L);
+        var res = service.update(2, new UpdateAccountRequest("New@HSU.edu.vn", 9L, "Trưởng khoa", UserRole.ADMIN, null), 1L);
 
         assertThat(res.username()).isEqualTo("bob");
         assertThat(res.email()).isEqualTo("new@hsu.edu.vn");
@@ -125,7 +125,7 @@ class AccountServiceTest {
         when(users.findById(2L)).thenReturn(Optional.of(existing(2)));
         when(users.existsByEmailIgnoreCaseAndIdNot("taken@hsu.edu.vn", 2L)).thenReturn(true);
 
-        assertThatThrownBy(() -> service.update(2, new UpdateAccountRequest("taken@hsu.edu.vn", 1L, null, UserRole.USER)))
+        assertThatThrownBy(() -> service.update(2, new UpdateAccountRequest("taken@hsu.edu.vn", 1L, null, UserRole.STUDENT, null)))
                 .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
     }
 
@@ -133,9 +133,9 @@ class AccountServiceTest {
     void update_sameEmailIgnoringCase_skipsTheUniquenessQuery() {
         var user = existing(2);
         when(users.findById(2L)).thenReturn(Optional.of(user));
-        when(users.updateProfile(2L, "bob@hsu.edu.vn", 1L, null, UserRole.USER)).thenReturn(1);
+        when(users.updateProfile(2L, "bob@hsu.edu.vn", 1L, null, UserRole.STUDENT, null)).thenReturn(1);
 
-        service.update(2, new UpdateAccountRequest("BOB@hsu.edu.vn", 1L, null, UserRole.USER));
+        service.update(2, new UpdateAccountRequest("BOB@hsu.edu.vn", 1L, null, UserRole.STUDENT, null));
 
         verify(users, never()).existsByEmailIgnoreCaseAndIdNot(any(), anyLong());
     }
@@ -145,11 +145,11 @@ class AccountServiceTest {
         var admin = User.builder().id(1L).username("admin").email("admin@hsu.edu.vn").passwordHash("h")
                 .departmentId(1L).role(UserRole.ADMIN).isActive(true).build();
         when(users.findById(1L)).thenReturn(Optional.of(admin));
-        assertThatThrownBy(() -> service.update(1L, new UpdateAccountRequest("admin@hsu.edu.vn", 1L, null, UserRole.USER), 1L))
+        assertThatThrownBy(() -> service.update(1L, new UpdateAccountRequest("admin@hsu.edu.vn", 1L, null, UserRole.STUDENT, null), 1L))
                 .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
 
         when(users.countByRoleAndIsActiveTrue(UserRole.ADMIN)).thenReturn(1L);
-        assertThatThrownBy(() -> service.update(1L, new UpdateAccountRequest("admin@hsu.edu.vn", 1L, null, UserRole.USER), 99L))
+        assertThatThrownBy(() -> service.update(1L, new UpdateAccountRequest("admin@hsu.edu.vn", 1L, null, UserRole.STUDENT, null), 99L))
                 .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
     }
 
@@ -157,7 +157,7 @@ class AccountServiceTest {
     void update_unknownId_404() {
         when(users.findById(99L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.update(99, new UpdateAccountRequest("a@b.c", 1L, null, UserRole.USER)))
+        assertThatThrownBy(() -> service.update(99, new UpdateAccountRequest("a@b.c", 1L, null, UserRole.STUDENT, null)))
                 .satisfies(t -> assertStatus(t, HttpStatus.NOT_FOUND));
     }
 

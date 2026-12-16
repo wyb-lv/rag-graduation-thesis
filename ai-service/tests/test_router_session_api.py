@@ -21,6 +21,8 @@ from app.rag import query_model as qm
 from app.router import guard, router_llm, small_talk
 from app.router.small_talk import Intent
 
+pytestmark = pytest.mark.usefixtures("all_stores")
+
 SID, SID2 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 GOOD = "Thi sinh duoc dang ky toi da 15 nguyen vong."
 ENDPOINTS = pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
@@ -520,10 +522,10 @@ def test_khoa_and_kho_are_carried_over_and_an_explicit_request_value_overrides_t
     ask(client, "/ask", "q1", session_id=SID, khoa=2024, kho="tuyen_sinh")
     router.say("rag", 0.9)
     ask(client, "/ask", "q2", session_id=SID)
-    assert last_filter()[0] == "tuyen_sinh" and last_filter()[2] == 2024  # build_filter(kho, reference_date, khoa, ...)
+    assert last_filter()[0] == ["tuyen_sinh"] and last_filter()[2] == 2024  # build_filter(stores, reference_date, khoa, ...)
     router.say("rag", 0.9)
     ask(client, "/ask", "q3", session_id=SID, khoa=2023)
-    assert last_filter()[2] == 2023 and last_filter()[0] == "tuyen_sinh"
+    assert last_filter()[2] == 2023 and last_filter()[0] == ["tuyen_sinh"]
     router.say("rag", 0.9)
     ask(client, "/ask", "q4", session_id=SID)
     assert last_filter()[2] == 2023
@@ -549,7 +551,7 @@ def test_an_invalid_stored_fact_is_dropped_with_the_request_validators(client, p
     router.say("rag", 0.9)
     ask(client, "/ask", "q2", session_id=SID)
     args = pipe.filters[-1][0]
-    assert args[2] is None and args[0] == "ok"
+    assert args[2] is None and args[0] == ["ok"]
 
 
 # ---- Vong lam ro ----

@@ -10,7 +10,7 @@ interface AssistantMessageProps {
   isStreaming?: boolean
 }
 
-const CITATION_RE = /\[([^[\]\n]{4,140})\]/g
+const CITATION_RE = /\[([^[\]\n]{4,180})\]/g
 const CITATION_KEYWORD_RE =
   /(?:điều|khoản|điểm|chương|quy chế|quy định|thông báo|hướng dẫn|biểu mẫu|phụ lục|\.pdf|\.docx?)/i
 const SKIP_CITATION_TAGS = new Set(['code', 'pre', 'a', 'button'])
@@ -23,6 +23,7 @@ function findMatchingSourceIndex(citationText: string, sources: SourceCitation[]
   const docPart = lower.split(',')[0].trim().replace(/\.(pdf|docx?|txt|md)$/i, '')
   const dieuMatch = lower.match(/điều\s+(\d+[a-z]?)/i)
   const dieuNeedle = dieuMatch ? `điều ${dieuMatch[1]}` : null
+  const trangMatch = lower.match(/trang\s+(\d+)/)
   const khoanMatch = lower.match(/khoản\s+(\d+)/i)
   const khoanRe = khoanMatch
     ? new RegExp(`(?:^|\\n)\\s*${khoanMatch[1]}\\.\\s|khoản\\s+${khoanMatch[1]}\\b`, 'i')
@@ -48,6 +49,10 @@ function findMatchingSourceIndex(citationText: string, sources: SourceCitation[]
     }
     if (khoanRe?.test(src.text ?? '')) {
       score += 6
+    }
+    // hai đoạn cùng Điều nằm ở hai trang khác nhau
+    if (trangMatch && src.trang?.startsWith(`Trang ${trangMatch[1]}`)) {
+      score += 2
     }
 
     if (score > bestScore) {
