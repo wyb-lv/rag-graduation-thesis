@@ -57,6 +57,20 @@ class AccountGrpcServiceTest {
         assertThat(info.getTokenVersion()).isZero();
         assertThat(info.getActive()).isTrue();
         assertThat(info.getMustChangePassword()).isTrue();
+        assertThat(info.getReadStoresList()).containsExactly("giang_vien_nhan_su", "hoc_vu", "nghien_cuu", "nghiep_vu_noi_bo");
+        assertThat(info.getManageStoresList()).isEqualTo(info.getReadStoresList());
+    }
+
+    @Test
+    void getAccount_returnsStoresOfTheRoleAndCohort() {
+        long studentId = users.save(User.builder().username("sv").email("sv@hsu.edu.vn").passwordHash("x")
+                .departmentId(2L).role(UserRole.STUDENT).cohort(2023).build()).getId();
+
+        AccountInfo info = stub.getAccount(GetAccountRequest.newBuilder().setId(studentId).build());
+
+        assertThat(info.getReadStoresList()).containsExactly("hoc_vu", "nghien_cuu");
+        assertThat(info.getManageStoresList()).isEmpty();
+        assertThat(info.getCohort()).isEqualTo(2023);
     }
 
     @Test

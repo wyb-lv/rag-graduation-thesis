@@ -13,6 +13,15 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   return res
 }
 
+// Kho tài liệu: mã trùng bảng document_store của account-service.
+// shortcut: danh sách viết cứng như phòng ban; thêm API liệt kê kho khi kho được tạo / sửa lúc chạy.
+export const STORES = [
+  { code: 'hoc_vu', name: 'Học vụ' },
+  { code: 'nghien_cuu', name: 'Nghiên cứu' },
+  { code: 'giang_vien_nhan_su', name: 'Giảng viên, nhân sự' },
+  { code: 'nghiep_vu_noi_bo', name: 'Nghiệp vụ nội bộ' },
+]
+
 function formatFileSize(bytes?: number | string): string {
   if (typeof bytes === 'string') return bytes
   if (typeof bytes !== 'number' || Number.isNaN(bytes)) return '—'
@@ -27,6 +36,7 @@ function mapBackendDoc(raw: Record<string, unknown>): DocumentItem {
   return {
     id: Number(raw.id),
     title: (raw.title as string) || (raw.originalFileName as string) || 'Tài liệu không tên',
+    store: (raw.store as string | null) ?? undefined,
     fileName: (raw.originalFileName as string) || (raw.fileName as string) || 'document.pdf',
     fileSize: formatFileSize(raw.fileSize as number | string | undefined),
     ocrStatus: status,
@@ -43,16 +53,18 @@ export async function fetchDocuments(): Promise<DocumentItem[]> {
   return Array.isArray(data) ? data.map((item) => mapBackendDoc(item as Record<string, unknown>)) : []
 }
 
-export async function uploadDocument(file: File, title: string): Promise<DocumentItem> {
+export async function uploadDocument(file: File, title: string, store: string): Promise<DocumentItem> {
   const finalTitle = title.trim() || file.name
   const formData = new FormData()
   formData.append('file', file)
   formData.append('title', finalTitle)
+  formData.append('store', store)
 
   const data = await (await request('/upload', { method: 'POST', body: formData })).json()
   return {
     id: Number(data.id),
     title: finalTitle,
+    store,
     fileName: file.name,
     fileSize: formatFileSize(file.size),
     ocrStatus: (data.ocrStatus as DocumentItem['ocrStatus']) || 'PENDING',
@@ -72,6 +84,10 @@ export async function fetchDocumentText(id: number): Promise<string> {
     return `❌ Quét OCR thất bại: ${data.ocrError || 'Không thể đọc tệp tin'}`
   }
   return 'Tài liệu không có văn bản trích xuất.'
+}
+
+export async function changeDocumentStore(id: number, store: string): Promise<void> {
+  await request(`/${id}/store?store=${encodeURIComponent(store)}`, { method: 'PUT' })
 }
 
 export async function retryOcr(id: number): Promise<void> {

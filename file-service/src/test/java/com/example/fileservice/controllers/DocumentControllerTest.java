@@ -1,5 +1,6 @@
 package com.example.fileservice.controllers;
 
+import com.example.fileservice.config.StoreAccess;
 import com.example.fileservice.entities.Document;
 import com.example.fileservice.messaging.EmbedJobPublisher;
 import com.example.fileservice.services.DocumentService;
@@ -13,6 +14,8 @@ import static org.mockito.Mockito.when;
 
 class DocumentControllerTest {
 
+    private static final StoreAccess READER = new StoreAccess(java.util.Set.of("hoc_vu"), java.util.Set.of(), false);
+
     @Test
     void downloadFileFallsBackToOctetStreamOnInvalidContentType() throws Exception {
         DocumentService docService = mock(DocumentService.class);
@@ -21,6 +24,7 @@ class DocumentControllerTest {
 
         Document doc = new Document();
         doc.setId(7L);
+        doc.setStore("hoc_vu");
         doc.setOriginalFileName("sample.pdf");
         doc.setStoredFileName("uuid_sample.pdf");
         doc.setContentType("not/a valid;type==");
@@ -29,7 +33,7 @@ class DocumentControllerTest {
         when(docService.getDocumentById(7L)).thenReturn(doc);
         when(docService.loadFileAsResource("uuid_sample.pdf")).thenReturn(new ByteArrayResource(new byte[]{1, 2, 3}));
 
-        var response = controller.downloadFile(7L);
+        var response = controller.downloadFile(7L, READER);
         assertEquals(200, response.getStatusCode().value());
         assertEquals(MediaType.APPLICATION_OCTET_STREAM, response.getHeaders().getContentType());
     }
@@ -46,12 +50,13 @@ class DocumentControllerTest {
         DocumentController controller = new DocumentController(docService, mock(EmbedJobPublisher.class));
         Document doc = new Document();
         doc.setId(8L);
+        doc.setStore("hoc_vu");
         doc.setOriginalFileName("x.pdf");
         doc.setStoredFileName("uuid_x.pdf");
         doc.setFileSize(null);
         when(docService.getDocumentById(8L)).thenReturn(doc);
 
-        var response = controller.downloadFile(8L);
+        var response = controller.downloadFile(8L, READER);
         assertEquals(404, response.getStatusCode().value());
         org.mockito.Mockito.verify(docService, org.mockito.Mockito.never()).loadFileAsResource(org.mockito.ArgumentMatchers.any());
     }

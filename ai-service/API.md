@@ -109,7 +109,7 @@ Gui cau hoi, nhan cau tra loi cua LLM kem nguon trich dan.
 {
   "question": "Thi sinh duoc dang ky toi da bao nhieu nguyen vong?",
   "top_k": 5,
-  "kho": "Khoa A",
+  "kho": "hoc_vu",
   "reference_date": "2026-01-31",
   "khoa": 2024,
   "loai_van_ban": ["thong_bao", "quy_che"],
@@ -122,16 +122,16 @@ Gui cau hoi, nhan cau tra loi cua LLM kem nguon trich dan.
 |---|---|---|---|---|
 | `question` | string | co | - | Khong duoc rong |
 | `top_k` | int | khong | `5` | So doan van lay lam ngu canh (1-10) |
-| `kho` | string | khong | - | Chi tim trong kho nay |
+| `kho` | string | khong | - | Thu hep trong cac kho duoc doc (xem "Kho tai lieu"); kho khong duoc doc thi khong co doan nao |
 | `reference_date` | date | khong | hom nay | Chi lay van ban con hieu luc tai ngay nay |
-| `khoa` | int | khong | - | Khoa cua sinh vien (`1990`-`2100`); loc theo `khoa_tu`/`khoa_den` |
+| `khoa` | int | khong | - | Khoa cua sinh vien (`1990`-`2100`); loc theo `khoa_tu`/`khoa_den`. Ho so co khoa thi dung khoa cua ho so |
 | `loai_van_ban` | string[] | khong | - | Chi tim trong cac loai van ban nay: `quy_che`, `quy_dinh`, `thong_bao`, `bieu_mau`, `huong_dan`, `khac` (chunker suy ra tu ten tai lieu). Bo trong hoac `[]` = khong loc; gia tri khong ton tai thi khong co doan nao (`in_scope=false`) |
 | `session_id` | string (UUID) | khong | server tao UUID v4 | Khong phai UUID -> `400`. Phai gui lai gia tri server tra ve de cac cau hoi lien tuc dung chung lich su; id chua tung thay (vd da het han) la session moi |
 | `reset` | bool | khong | `false` | Xoa lich su session truoc khi xu ly request nay (khong can route `DELETE` moi) |
 
 Server khong bao gio nhan lich su tu client: moi truong khac ngoai bang tren (ke ca `history`) bi bo qua.
 
-Loc theo ngay va metadata: van ban hop le khi `hieu_luc_tu <= reference_date <= hieu_luc_den` va `khoa_tu <= khoa <= khoa_den`; thieu mot dau (hoac `null`) coi nhu khong gioi han o phia do. Chunker ghi `loai_van_ban`, `dieu`, `chuong`, `khoa_tu`, `khoa_den`, `document_id`, `paragraph_index`, `managed` trong payload; `kho`, `hieu_luc_tu`, `hieu_luc_den` do `POST /embed` hoac message RabbitMQ truyen vao.
+Loc theo ngay va metadata: van ban hop le khi `hieu_luc_tu <= reference_date <= hieu_luc_den` va `khoa_tu <= khoa <= khoa_den`; thieu mot dau (hoac `null`) coi nhu khong gioi han o phia do. Chunker ghi `loai_van_ban`, `dieu`, `chuong`, `khoa_tu`, `khoa_den`, `document_id`, `paragraph_index`, `managed` trong payload; `kho`, `hieu_luc_tu`, `hieu_luc_den` do `POST /embed` hoac message RabbitMQ truyen vao. Tai lieu phan trang (PDF, anh, DOCX co dau ngat trang cua Word) co them `trang`, `trang_cuoi` (thu tu trang cua tep, tu 1); TXT va DOCX khong co dau ngat thi khong co. Tai lieu lap chi muc truoc khi co so trang phai chay OCR lai.
 
 **Response `200`**
 ```json
@@ -157,7 +157,7 @@ Prompt yeu cau chi tra loi tu cac doan duoc cung cap, trich dan ten van ban va D
 **Response `200` khi khong tim thay quy dinh phu hop** (khong goi LLM, `sources` rong)
 ```json
 {
-  "answer": "Không tìm thấy quy định liên quan đến câu hỏi trong các văn bản được cung cấp.",
+  "answer": "Không đủ căn cứ trong phạm vi tài liệu bạn được truy cập để trả lời câu hỏi này.",
   "in_scope": false,
   "sources": [],
   "intent": "rag",
@@ -227,7 +227,7 @@ data: [DONE]
 | Su kien | So lan | Noi dung |
 |---|---|---|
 | `sources` | 1, dau tien | `in_scope` + `sources` (cung dinh dang voi `/ask`) |
-| `delta` | >= 1 | `text`: doan tiep theo cua cau tra loi, noi lai theo thu tu. Ngoai pham vi (`in_scope=false`): 1 `delta` duy nhat la cau "Không tìm thấy quy định..." va khong goi LLM. Chao hoi / bi chan: 1 `delta` duy nhat la cau tra loi co dinh |
+| `delta` | >= 1 | `text`: doan tiep theo cua cau tra loi, noi lai theo thu tu. Ngoai pham vi (`in_scope=false`): 1 `delta` duy nhat la cau "Không đủ căn cứ trong phạm vi..." va khong goi LLM. Chao hoi / bi chan: 1 `delta` duy nhat la cau tra loi co dinh |
 | `error` | 0-1 | `detail`: loi khi dang sinh cau tra loi. Stream dong ngay sau do, **khong** co `[DONE]`. Guard dau ra phat hien canary / lo system prompt / bi mat giua chung thi `detail` la cau tu choi (`GUARD_REFUSAL_ANSWER`); cac `delta` da gui truoc do (khong chua du mau lo) khong thu hoi duoc |
 | `[DONE]` | 1, cuoi cung | Cau tra loi da xong |
 
@@ -263,9 +263,19 @@ Khoa luu tru giong session: co header `X-User-Id` thi la `user:session_id` (nguo
 
 Loi chung: `400` `session_id` khong phai UUID, `502` khong truy cap duoc MongoDB. `title` la cau hoi dau tien (toi da 80 ky tu).
 
+## Kho tai lieu (phan quyen doc)
+
+Moi tai lieu thuoc dung mot kho: `hoc_vu`, `nghien_cuu`, `giang_vien_nhan_su`, `nghiep_vu_noi_bo`. Quyen theo vai tro (`READ` hoi dap, `MANAGE` upload / xoa / embed lai / doi kho) nam trong bang `document_store` va `role_store_grant` cua account-service; mac dinh `STUDENT` doc `hoc_vu`, `nghien_cuu`; `LECTURER` them `giang_vien_nhan_su`; `STAFF` them `nghiep_vu_noi_bo`; `ADMIN` doc va quan ly moi kho. api-gateway lay quyen tu auth-service o moi request (khong nam trong JWT, nen thu hoi quyen co hieu luc ngay), xoa header `X-User-*` client gui len va dat `X-User-Stores`, `X-User-Cohort` kem chu ky HMAC.
+
+ai-service chi tin cac header nay khi chu ky dung. Pham vi moi cau hoi (chat, stream, thoai) = kho duoc doc ∩ `kho` client gui; goi khong co danh tinh thi khong doc duoc tai lieu nao. `khoa` lay tu ho so, chi dung gia tri client gui khi ho so khong co. Bo loc kho (`MatchAny`) nam trong tung nhanh `Prefetch`; payload index `kho` bat `is_tenant`.
+
+Doi kho: file-service goi `PUT /embed/{document_id}/kho` (chi `X-Internal-Token`, body `{"kho": "hoc_vu"}`, chi sua payload, khong embed lai). Sau moi lan embed va khi nhan message `PRUNE`, ai-service doc lai kho tu file-service de sua payload lech.
+
+Gioi han: lich su ngan han cua phien (toi da `SESSION_TTL_S`) va cuoc hoi thoai da luu van chua cau tra loi nhan duoc truoc khi bi thu quyen.
+
 ## Embed / Index (Noi bo & Quan tri)
 
-Qua `api-gateway`: `/api/ai/embed` va `/api/ai/embed/{document_id}` (yeu cau JWT role `ADMIN`).
+Qua `api-gateway`: `/api/ai/embed` va `/api/ai/embed/{document_id}` (yeu cau JWT role `ADMIN`). ai-service tu kiem tra: `/embed`, `DELETE /embed/{document_id}`, `/reindex` can danh tinh `ADMIN` co chu ky hoac `X-Internal-Token`, khong thi `401`.
 
 ### POST /embed
 

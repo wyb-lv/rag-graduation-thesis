@@ -16,6 +16,8 @@ export interface SourceCitation {
   documentId?: string | number
   dieu?: string
   chuong?: string
+  trang?: string // "Trang 3" / "Trang 3–4"; tệp không phân trang thì không có
+  doan?: number // số thứ tự đoạn trong tài liệu, từ 1
   docType?: string
 }
 
@@ -39,7 +41,7 @@ export interface Conversation {
 
 export type ActiveView = 'chat' | 'ocr' | 'call' | 'accounts'
 
-export type UserRoleType = 'ADMIN' | 'USER'
+export type UserRoleType = 'ADMIN' | 'STAFF' | 'LECTURER' | 'STUDENT'
 
 export interface AccountItem {
   id: number
@@ -49,6 +51,7 @@ export interface AccountItem {
   departmentName?: string
   position?: string
   role: UserRoleType
+  cohort?: number // khóa của sinh viên
   isActive: boolean
   createdAt?: string
   updatedAt?: string
@@ -60,9 +63,11 @@ export interface CreateAccountInput {
   password?: string
   departmentId: number
   role: UserRoleType
+  cohort?: number
 }
 
 export interface UpdateAccountInput {
+  cohort?: number
   email?: string
   departmentId?: number
   position?: string
@@ -76,6 +81,7 @@ export type OcrStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED'
 export interface DocumentItem {
   id: number
   title: string
+  store?: string // kho tài liệu (mã), quyết định ai được đọc
   fileName?: string
   fileSize?: string
   ocrStatus: OcrStatus

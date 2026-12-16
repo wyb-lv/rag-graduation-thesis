@@ -23,6 +23,17 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
 
     List<StoredFile> findAllBy();
 
+    // Tài liệu có từ trước khi phân kho: vào kho mà mọi role đọc được, đúng như trước đây ai cũng hỏi được
+    @Transactional
+    @Modifying
+    @Query("update Document d set d.store = :store where d.store is null")
+    int assignStoreWhereMissing(@Param("store") String store);
+
+    @Transactional
+    @Modifying
+    @Query("update Document d set d.store = :store where d.id = :id")
+    int updateStore(@Param("id") Long id, @Param("store") String store);
+
     @Query("select d.id from Document d where d.ocrStatus = com.example.fileservice.entities.OcrStatus.PENDING and (d.ocrQueuedAt is null or d.ocrQueuedAt < :staleBefore) order by d.id")
     List<Long> findIdsPendingForRecovery(@Param("staleBefore") LocalDateTime staleBefore);
 

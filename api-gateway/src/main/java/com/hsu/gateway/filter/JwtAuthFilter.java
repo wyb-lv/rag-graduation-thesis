@@ -36,7 +36,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static final long GRPC_DEADLINE_SECONDS = 3L;
     /** Header do gateway tự gắn: client gửi lên đều bị gỡ, không bao giờ chuyển tiếp nguyên văn. */
     private static final Set<String> IDENTITY_HEADERS = Set.of(
-            "x-user-id", "x-user-name", "x-user-role", "x-department-id", "x-user-ts", "x-user-sig", "x-request-id"
+            "x-user-id", "x-user-name", "x-user-role", "x-department-id", "x-user-stores", "x-user-manage-stores", "x-user-cohort",
+            "x-user-ts", "x-user-sig", "x-request-id"
     );
     /** Tên người dùng đã xác thực, để RequestLoggingFilter ghi vào access log. */
     static final String USER_ATTRIBUTE = "gateway.user";
@@ -107,7 +108,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             request.setAttribute(USER_ATTRIBUTE, validationResponse.getUsername());
 
             // Phân quyền theo role: ADMIN dùng mọi API, role khác chỉ hỏi đáp AI (xem RoleAccessPolicy)
-            if (!RoleAccessPolicy.permits(validationResponse.getRole(), path)) {
+            if (!RoleAccessPolicy.permits(validationResponse.getRole(), path, validationResponse.getManageStoresCount() > 0)) {
                 log.warn("RBAC: '{}' (role '{}') bị chặn {} {}", validationResponse.getUsername(), validationResponse.getRole(), request.getMethod(), path);
                 reject(response, HttpServletResponse.SC_FORBIDDEN, "Forbidden", "Tài khoản của bạn không có quyền sử dụng chức năng này.");
                 return;
@@ -125,14 +126,21 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             // Username có thể có chữ có dấu, mà header HTTP chỉ an toàn với ASCII: gửi dạng percent-encoding (UTF-8) và ký đúng chuỗi đó
             String userName = URLEncoder.encode(validationResponse.getUsername(), StandardCharsets.UTF_8);
             String departmentId = String.valueOf(validationResponse.getDepartmentId());
+            // Quyền kho và khóa của sinh viên lấy từ hồ sơ ở account-service, không bao giờ từ request của client
+            String stores = String.join(",", validationResponse.getReadStoresList());
+            String manageStores = String.join(",", validationResponse.getManageStoresList());
+            String cohort = validationResponse.getCohort() > 0 ? String.valueOf(validationResponse.getCohort()) : "";
             long ts = System.currentTimeMillis() / 1000;
             requestWrapper.addHeader("X-User-Id", userId);
             requestWrapper.addHeader("X-User-Name", userName);
             requestWrapper.addHeader("X-User-Role", validationResponse.getRole());
             requestWrapper.addHeader("X-Department-Id", departmentId);
+            requestWrapper.addHeader("X-User-Stores", stores);
+            requestWrapper.addHeader("X-User-Manage-Stores", manageStores);
+            requestWrapper.addHeader("X-User-Cohort", cohort);
             requestWrapper.addHeader("X-User-Ts", Long.toString(ts));
             requestWrapper.addHeader("X-User-Sig", IdentitySignature.sign(
-                    signingKey, userId, userName, validationResponse.getRole(), departmentId, ts));
+                    signingKey, userId, userName, validationResponse.getRole(), departmentId, stores, manageStores, cohort, ts));
 
             chain.doFilter(requestWrapper, response);
 

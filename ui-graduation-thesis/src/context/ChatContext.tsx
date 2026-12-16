@@ -19,7 +19,7 @@ interface ChatContextType {
 
   // Auth
   token: string | null
-  /** ADMIN dùng mọi tính năng; role khác (USER) chỉ hỏi đáp AI. */
+  /** ADMIN dùng mọi tính năng; STAFF, LECTURER, STUDENT chỉ hỏi đáp AI. */
   isAdmin: boolean
   currentUser: string | null
   loginSuccess: (token: string, username: string) => void

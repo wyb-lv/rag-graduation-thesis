@@ -2,6 +2,8 @@ package com.example.accountservice.dto;
 
 import com.example.accountservice.entity.UserRole;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -14,5 +16,6 @@ public record CreateAccountRequest(
         @Size(max = 100) String position,
         @NotNull UserRole role,
         // Mật khẩu tạm: người dùng bị buộc đổi ở lần đăng nhập đầu. Tối đa 72 vì BCrypt chỉ đọc 72 byte đầu.
-        @NotBlank @Size(min = 8, max = 72) String tempPassword
+        @NotBlank @Size(min = 8, max = 72) String tempPassword,
+        @Min(1990) @Max(2100) Integer cohort
 ) {}

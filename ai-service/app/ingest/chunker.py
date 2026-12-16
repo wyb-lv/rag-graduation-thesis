@@ -3,6 +3,7 @@
 Văn bản đầu vào thường là PDF scan được OCR nên có nhiễu: trang bìa Quyết định, mục lục,
 header/footer lặp mỗi trang, số trang, và rác sinh ra từ con dấu/chữ ký/hình vẽ/sơ đồ.
 Mỗi chunk được gắn tiền tố "[Tên tài liệu – Chương – Điều]" để embedding và câu trả lời biết ngữ cảnh.
+Văn bản phân trang mở đầu mỗi trang bằng "\\f" (ocr/extract.py); mỗi chunk ghi trang đầu và trang cuối của phần nội dung nó chứa.
 """
 import re
 from dataclasses import dataclass
@@ -79,6 +80,33 @@ class Chunk:
     text: str
     dieu: Optional[str] = None
     chuong: Optional[str] = None
+    trang: Optional[int] = None       # trang đầu / trang cuối của đoạn trong tệp gốc; None: tệp không phân trang
+    trang_cuoi: Optional[int] = None
+
+
+def _paged_lines(text: str) -> tuple[list[str], list[Optional[int]]]:
+    """(dòng đã làm sạch, số trang của từng dòng)."""
+    if not text.startswith("\f"):
+        lines = clean_lines(text)
+        return lines, [None] * len(lines)
+    lines, pages = [], []
+    for number, page in enumerate(text.split("\f")[1:], 1):
+        cleaned = clean_lines(page)
+        lines += cleaned
+        pages += [number] * len(cleaned)
+    return lines, pages
+
+
+def _page_spans(pieces: list[str], lines: list[str], pages: list[Optional[int]]) -> list[tuple[Optional[int], Optional[int]]]:
+    """(trang đầu, trang cuối) của từng đoạn cắt ra từ `lines`. Các bước nối / gom / tách chỉ đổi khoảng trắng, nên đếm ký tự
+    khác khoảng trắng là xác định được mỗi đoạn lấy từ dòng nào mà không phải mang số trang qua từng bước."""
+    owner = [page for line, page in zip(lines, pages, strict=True) for _ in "".join(line.split())]
+    spans, start = [], 0
+    for piece in pieces:
+        end = start + len("".join(piece.split()))
+        spans.append((owner[start], owner[end - 1]) if end > start else (None, None))
+        start = end
+    return spans
 
 
 def clean_lines(text: str) -> list[str]:
@@ -196,12 +224,12 @@ def _chuong_label(m: re.Match) -> str:
 
 
 def chunk_document(text: str, source: str) -> list[Chunk]:
-    lines = clean_lines(text)
+    lines, pages = _paged_lines(text)
     if not lines:
         return []
     sections = _find_sections(lines)
     if len(sections) < 3:
-        return _chunk_unstructured(lines, source)
+        return _chunk_unstructured(lines, pages, source)
 
     chunks: list[Chunk] = []
     chuong: Optional[str] = None
@@ -211,7 +239,7 @@ def chunk_document(text: str, source: str) -> list[Chunk]:
     starts = [i for i, _, _ in sections] + [len(lines)]
     for k, (i, n, title) in enumerate(sections):
         section_chuong = chuong
-        body_lines = []
+        body_lines, body_pages = [], []
         skipping = False
         skip_appendix = False  # đang ở trong phụ lục bị bỏ, kéo dài đến tiêu đề phụ lục kế tiếp (hoặc hết văn bản)
         for j in range(i + 1, starts[k + 1]):
@@ -228,6 +256,7 @@ def chunk_document(text: str, source: str) -> list[Chunk]:
                 skip_appendix = _is_skipped_appendix(lines, j)
             if not skipping and not skip_appendix:
                 body_lines.append(s)
+                body_pages.append(pages[j])
         dieu = f"Điều {n}" + (f". {title}" if title else "")
         prefix = f"[{source}" + (f" – {section_chuong}" if section_chuong else "") + f" – {dieu}]"
         units = _join_units(body_lines)
@@ -235,12 +264,15 @@ def chunk_document(text: str, source: str) -> list[Chunk]:
         if not body.strip() and not title:
             continue
         pieces = [body] if len(prefix) + len(body) <= MAX_CHARS else _pack(units, TARGET_CHARS)
-        for p in pieces or [body]:
-            chunks.append(Chunk(f"{prefix}\n{p}".strip(), dieu=dieu, chuong=section_chuong))
+        pieces = pieces or [body]
+        for first, (p, (start, end)) in enumerate(zip(pieces, _page_spans(pieces, body_lines, body_pages))):
+            if first == 0:  # đoạn đầu mang cả dòng tiêu đề Điều, có thể nằm ở trang trước phần nội dung
+                start, end = pages[i], end or pages[i]
+            chunks.append(Chunk(f"{prefix}\n{p}".strip(), dieu=dieu, chuong=section_chuong, trang=start, trang_cuoi=end))
     return _merge_tiny(chunks)
 
 
-def _chunk_unstructured(lines: list[str], source: str) -> list[Chunk]:
+def _chunk_unstructured(lines: list[str], pages: list[Optional[int]], source: str) -> list[Chunk]:
     """Thông báo, hướng dẫn, biểu mẫu: không có Điều, gom theo khoản/đoạn."""
     for i, s in enumerate(lines):  # bỏ khối nơi nhận + chữ ký cuối văn bản
         if _NOI_NHAN.match(s):
@@ -248,7 +280,9 @@ def _chunk_unstructured(lines: list[str], source: str) -> list[Chunk]:
             break
     units = _join_units(lines)
     prefix = f"[{source}]"
-    return _merge_tiny([Chunk(f"{prefix}\n{p}") for p in _pack(units, TARGET_CHARS)])
+    pieces = _pack(units, TARGET_CHARS)
+    spans = _page_spans(pieces, lines, pages[:len(lines)])
+    return _merge_tiny([Chunk(f"{prefix}\n{p}", trang=start, trang_cuoi=end) for p, (start, end) in zip(pieces, spans)])
 
 
 def _merge_tiny(chunks: list[Chunk]) -> list[Chunk]:
@@ -257,11 +291,12 @@ def _merge_tiny(chunks: list[Chunk]) -> list[Chunk]:
     for c in chunks:
         if out and len(out[-1].text) < MIN_CHARS:
             prev = out.pop()
-            c = Chunk(f"{prev.text}\n{c.text}", dieu=prev.dieu, chuong=prev.chuong)
+            c = Chunk(f"{prev.text}\n{c.text}", dieu=prev.dieu, chuong=prev.chuong, trang=prev.trang, trang_cuoi=c.trang_cuoi)
         out.append(c)
     if len(out) > 1 and len(out[-1].text) < MIN_CHARS:
         last = out.pop()
         out[-1].text += f"\n{last.text}"
+        out[-1].trang_cuoi = last.trang_cuoi
     return out
 
 

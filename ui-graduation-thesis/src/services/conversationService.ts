@@ -72,6 +72,10 @@ function mapSources(sources: RawApiSource[], idPrefix = `src-${Date.now()}`): So
       typeof rawDocId === 'string' || typeof rawDocId === 'number' ? rawDocId : undefined
     const dieu = asNonEmptyString(payload.dieu)
     const chuong = asNonEmptyString(payload.chuong)
+    const { trang: from, trang_cuoi: to, paragraph_index: paragraph } = payload
+    const trang =
+      typeof from === 'number' ? (typeof to === 'number' && to !== from ? `Trang ${from}–${to}` : `Trang ${from}`) : undefined
+    const doan = typeof paragraph === 'number' ? paragraph + 1 : undefined
     const rawLoai = asNonEmptyString(payload.loai_van_ban)
     const docType = rawLoai ? DOC_TYPE_LABELS[rawLoai] : undefined
     const extMatch = s.source.match(/\.(pdf|docx?|txt|md)$/i)
@@ -87,6 +91,8 @@ function mapSources(sources: RawApiSource[], idPrefix = `src-${Date.now()}`): So
       documentId,
       dieu,
       chuong,
+      trang,
+      doan,
       docType,
     }
   })

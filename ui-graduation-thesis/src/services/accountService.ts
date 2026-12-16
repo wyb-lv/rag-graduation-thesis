@@ -4,8 +4,15 @@ import { authFetch } from '@/services/authService'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:9090').replace(/\/+$/, '')
 const NETWORK_ERROR_MSG = 'Không kết nối được tới máy chủ quản lý tài khoản.'
 
+export const ROLES: { value: UserRoleType; label: string }[] = [
+  { value: 'STUDENT', label: 'Sinh viên' },
+  { value: 'LECTURER', label: 'Giảng viên' },
+  { value: 'STAFF', label: 'Nhân viên' },
+  { value: 'ADMIN', label: 'Quản trị viên' },
+]
+
 function normalizeRole(role: unknown): UserRoleType {
-  return role === 'ADMIN' ? 'ADMIN' : 'USER'
+  return ROLES.find((r) => r.value === role)?.value ?? 'STUDENT'
 }
 
 interface RawBackendAccount {
@@ -16,6 +23,7 @@ interface RawBackendAccount {
   departmentName?: string
   position?: string | null
   role?: unknown
+  cohort?: number | null
   active?: boolean
   isActive?: boolean
   createdAt?: string
@@ -32,6 +40,7 @@ function mapAccount(raw: RawBackendAccount): AccountItem {
     departmentName: raw.departmentName || getDeptName(departmentId),
     position: raw.position ?? undefined,
     role: normalizeRole(raw.role),
+    cohort: raw.cohort ?? undefined,
     isActive: raw.active ?? raw.isActive ?? true,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
@@ -115,6 +124,7 @@ export async function createAccount(input: CreateAccountInput): Promise<AccountI
         departmentId: input.departmentId,
         position: '',
         role: normalizeRole(input.role),
+        cohort: input.cohort ?? null,
         tempPassword: input.password || '12345678',
       }),
     },
@@ -135,6 +145,7 @@ export async function updateAccount(id: number, input: UpdateAccountInput): Prom
         departmentId: input.departmentId,
         position: input.position ?? '',
         role: normalizeRole(input.role),
+        cohort: input.cohort ?? null,
       }),
     },
     'Không cập nhật được tài khoản'

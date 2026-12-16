@@ -12,10 +12,11 @@ public record AccountResponse(
         String position,
         UserRole role,
         boolean active,
-        boolean mustChangePassword
+        boolean mustChangePassword,
+        Integer cohort
 ) {
     public static AccountResponse from(User u) {
         return new AccountResponse(u.getId(), u.getUsername(), u.getEmail(), u.getDepartmentId(),
-                u.getPosition(), u.getRole(), u.isActive(), u.isMustChangePassword());
+                u.getPosition(), u.getRole(), u.isActive(), u.isMustChangePassword(), u.getCohort());
     }
 }

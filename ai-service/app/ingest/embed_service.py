@@ -45,6 +45,7 @@ def _ensure_collection(client: QdrantClient):
     if qdrant_setup.alias_target(client) is not None:
         for field in (cfg.FIELD_KHOA_TU, cfg.FIELD_KHOA_DEN):  # idempotent; bổ sung cho collection tạo trước đây
             client.create_payload_index(cfg.QDRANT_COLLECTION, field_name=field, field_schema=models.PayloadSchemaType.INTEGER)
+        qdrant_setup.ensure_store_index(client, cfg.QDRANT_COLLECTION)
         return
     log.info("Tạo collection '%s' (alias '%s')...", cfg.QDRANT_INITIAL_COLLECTION, cfg.QDRANT_COLLECTION)
     qdrant_setup.create_collection(client, cfg.QDRANT_INITIAL_COLLECTION)
@@ -156,6 +157,9 @@ def embed_document(
                     payload["dieu"] = chunks[batch_start + i].dieu
                 if chunks[batch_start + i].chuong:
                     payload["chuong"] = chunks[batch_start + i].chuong
+                if chunks[batch_start + i].trang:
+                    payload["trang"] = chunks[batch_start + i].trang
+                    payload["trang_cuoi"] = chunks[batch_start + i].trang_cuoi
                 if kho:
                     payload[cfg.FIELD_KHO] = kho
                 if hieu_luc_tu:
@@ -210,6 +214,26 @@ def prune_vectors(keep_ids: set[int]) -> list[int]:
     if pruned:
         log.info("Prune: đã xóa vector mồ côi của các tài liệu %s", pruned)
     return pruned
+
+
+def sync_stores(stores: dict) -> None:
+    """Ghi payload `kho` theo file-service (`{document_id: mã kho}`); chỉ đụng điểm đang lệch nên chạy lặp lại được."""
+    client = _get_qdrant()
+    if not stores or not client.collection_exists(cfg.QDRANT_COLLECTION):
+        return
+    by_store = {}
+    for document_id, store in stores.items():
+        by_store.setdefault(store, []).append(int(document_id))
+    with _write_lock:
+        for store, ids in by_store.items():
+            client.set_payload(
+                cfg.QDRANT_COLLECTION,
+                payload={cfg.FIELD_KHO: store},
+                points=models.Filter(
+                    must=[models.FieldCondition(key="document_id", match=models.MatchAny(any=ids))],
+                    must_not=[models.FieldCondition(key=cfg.FIELD_KHO, match=models.MatchValue(value=store))],
+                ),
+            )
 
 
 def delete_document_vectors(document_id: int) -> int:

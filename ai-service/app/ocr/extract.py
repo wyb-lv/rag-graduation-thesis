@@ -7,6 +7,10 @@
   - TXT: giai ma UTF-8 (co / khong BOM) hoac UTF-16 co BOM; bang ma khac (vd Windows-1258) bi tu choi thay vi doc ra ky tu rac.
   - Anh: OCR.
 
+So trang: van ban co phan trang (PDF, anh, DOCX co dau ngat trang cua Word) mo dau MOI trang bang ky tu "\\f"; chunker dem cac ky tu nay de ghi so trang
+vao payload. So trang la thu tu trang cua tep (nhu trinh xem PDF), khong phai so in tren trang. DOCX lay w:lastRenderedPageBreak (cach Word da dan
+trang lan luu cuoi); tep khong co dau nay (vd sinh bang thu vien) thi khong ghi so trang thay vi doan.
+
 shortcut: DOCX bo qua hop van ban (text box), header / footer va chu trong anh nhung; PDF bang khong co duong ke doc nhu van ban thuong;
 PDF ma hoa chu hong font (VNI / TCVN3) doc ra ky tu rac, chi nhan ra duoc khi font khong anh xa duoc sang Unicode. Nang cap khi gap tai lieu thuc te."""
 import codecs
@@ -44,7 +48,7 @@ class UnreadableFile(ValueError):
 @dataclass
 class Result:
     text: str
-    pages: int | None = None  # None: DOCX khong co khai niem trang
+    pages: int | None = None  # None: DOCX / TXT khong dem trang
     ocr_pages: int = 0  # so trang phai OCR (scan); con lai doc thang
 
 
@@ -62,8 +66,14 @@ def extract(data, filename):
         raise UnsupportedFormat(f"Khong ho tro dinh dang: {ext or filename}")
     with _lock:
         result = {"pdf": _pdf, "docx": _docx, "txt": _txt}.get(ext, _image)(data)
-    result.text = result.text.replace("\x00", "").strip()  # Postgres TEXT khong nhan NUL
+    text = result.text.replace("\x00", "")  # Postgres TEXT khong nhan NUL
+    result.text = text.strip(" \t\r\n") if text.strip() else ""  # giu "\f" o dau: moi trang dau trong van duoc dem
     return result
+
+
+def _paged(pages):
+    """Noi van ban cac trang, moi trang mo dau bang "\f"."""
+    return "\n\n".join("\f" + page.replace("\f", "\n") for page in pages)
 
 
 # ── PDF ──────────────────────────────────────────────────────────────────────────
@@ -141,14 +151,14 @@ def _pdf(data):
         for i, text in zip(scans, _ocr_pages(doc, scans), strict=True):
             pages[i] = text
         log.info("OCR: PDF %d trang, %d trang scan", len(pages), len(scans))
-        return Result("\n\n".join(pages), len(pages), len(scans))
+        return Result(_paged(pages), len(pages), len(scans))
 
 
 # ── Anh ──────────────────────────────────────────────────────────────────────────
 
 def _image(data):
     pages = paddle_vl.parse(data, pdf=False)  # service tu doc anh va tu tach trang TIFF; anh hong thanh BadDocument
-    return Result("\n\n".join(pages), len(pages), len(pages))
+    return Result(_paged(pages), len(pages), len(pages))
 
 
 # ── TXT ────────────────────────────────────────────────────
@@ -158,7 +168,7 @@ def _txt(data):
         text = data.decode("utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig")
     except UnicodeDecodeError as e:
         raise UnreadableFile("TXT khong phai UTF-8 hoac UTF-16 (luu lai bang UTF-8)") from e
-    return Result(text.replace("\r\n", "\n").replace("\r", "\n"))
+    return Result(text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n"))
 
 
 # ── DOCX ─────────────────────────────────────────────────────────────────────────
@@ -184,10 +194,35 @@ def _docx(data):
         doc = Document(io.BytesIO(data))
     except Exception as e:
         raise UnreadableFile(f"Khong doc duoc DOCX: {e}") from e
-    out = []
-    for child in doc.element.body.iterchildren():
+    body = doc.element.body
+    paged = next(body.iter(_PAGE_BREAK), None) is not None
+    out = ["\f"] if paged else []
+    for child in body.iterchildren():
         if child.tag == qn("w:p"):
-            out.append(Paragraph(child, doc).text)
+            text = Paragraph(child, doc).text
+            before, after = _docx_breaks(child)
         elif child.tag == qn("w:tbl"):
-            out.append(md_table(_docx_rows(Table(child, doc))))
+            text = md_table(_docx_rows(Table(child, doc)))
+            # Word ghi dau ngat o nhieu o cua cung mot hang: moi hang chi tinh mot lan
+            before, after = 0, sum(next(row.iter(_PAGE_BREAK), None) is not None for row in child.iter(qn("w:tr")))
+        else:
+            continue
+        out += ["\f"] * before + [text.replace("\f", "\n")] + ["\f"] * after
     return Result("\n".join(out))
+
+
+_PAGE_BREAK = qn("w:lastRenderedPageBreak")
+
+
+def _docx_breaks(paragraph):
+    """(so dau ngat trang truoc chu dau tien, so dau ngat sau do) cua mot doan. Doan vat qua hai trang tinh cho trang bat dau."""
+    before = after = 0
+    seen_text = False
+    for node in paragraph.iter(_PAGE_BREAK, qn("w:t")):
+        if node.tag == qn("w:t"):
+            seen_text = seen_text or bool(node.text)
+        elif seen_text:
+            after += 1
+        else:
+            before += 1
+    return before, after

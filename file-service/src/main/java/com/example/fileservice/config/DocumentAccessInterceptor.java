@@ -13,7 +13,7 @@ import java.security.MessageDigest;
 /**
  * /api/documents/** chỉ nhận hai loại người gọi: (1) người dùng qua api-gateway, mang danh tính có chữ ký hợp lệ (GatewayIdentity),
  * (2) ai-service tải tệp / văn bản OCR (chỉ GET) bằng X-Internal-Token. Còn lại 401, kể cả khi tự đặt header X-User-*.
- * Phân quyền theo role vẫn do gateway làm (RoleAccessPolicy). Sau khi qua, người gọi được đưa vào MDC để Audit ghi đúng người thực hiện.
+ * Gateway chỉ cho ADMIN hoặc người có quyền MANAGE vào đây (RoleAccessPolicy); quyền theo từng kho do DocumentController kiểm bằng StoreAccess. Sau khi qua, người gọi được đưa vào MDC để Audit ghi đúng người thực hiện.
  * Không dùng Spring Security: theo ranh giới của hệ thống, chỉ auth-service có nó.
  */
 public class DocumentAccessInterceptor implements HandlerInterceptor {
@@ -31,6 +31,7 @@ public class DocumentAccessInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (identity.verify(request)) {
+            request.setAttribute(StoreAccess.ATTRIBUTE, StoreAccess.from(request));
             MDC.put("requestUser", GatewayIdentity.userName(request));
             MDC.put("requestUserId", request.getHeader("X-User-Id"));
             String requestId = request.getHeader("X-Request-Id");
@@ -38,6 +39,7 @@ public class DocumentAccessInterceptor implements HandlerInterceptor {
             return true;
         }
         if ("GET".equals(request.getMethod()) && internalTokenMatches(request.getHeader(InternalAccessInterceptor.HEADER))) {
+            request.setAttribute(StoreAccess.ATTRIBUTE, StoreAccess.INTERNAL);
             MDC.put("requestUser", "internal");
             return true;
         }

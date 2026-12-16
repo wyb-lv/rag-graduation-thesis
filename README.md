@@ -6,7 +6,7 @@ Graduation thesis project: a chatbot that answers students' questions from the u
 - **LLM router** (Gemini): recognises greetings, off-topic questions and follow-ups, and rewrites the question before retrieval. Prompt-injection guards on input and output.
 - **OCR**: PDFs with a text layer, DOCX and TXT (UTF-8 or UTF-16) files are read directly (no recognition errors possible); scanned pages and images go through PaddleOCR-VL-1.6. Tables are kept as Markdown.
 - **Voice**: speech-to-text (ElevenLabs Scribe v2 with Groq Whisper fallback) and text-to-speech (ElevenLabs Flash v2.5 with Google TTS fallback), plus a real-time voice-call mode with barge-in and Voice RAG fast-path.
-- **Accounts and roles**: JWT login; account management for ADMIN.
+- **Accounts and roles**: JWT login; account management for ADMIN. Roles STUDENT, LECTURER, STAFF and ADMIN get READ / MANAGE rights per document store; retrieval, document listing and downloads are limited to the stores the user may read.
 
 ## Architecture
 

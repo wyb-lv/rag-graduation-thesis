@@ -15,7 +15,7 @@ class RoleAccessPolicyTest {
             "/api/ai/embed", "/api/ai/embed/7", "/api/ai/ask/stream",
             "/api/accounts", "/api/accounts/7", "/api/accounts/7/reset-password", "/api/accounts/me"})
     void adminCanUseEverything(String path) {
-        assertTrue(RoleAccessPolicy.permits("ADMIN", path));
+        assertTrue(RoleAccessPolicy.permits("ADMIN", path, false));
     }
 
     @ParameterizedTest
@@ -25,7 +25,7 @@ class RoleAccessPolicyTest {
             "/api/ai/conversations", "/api/ai/conversations/3f2a9c1e-77b0-4d1e-9a61-0a1b2c3d4e5f",
             "/api/accounts/me", "/api/accounts/me/change-password"})
     void userCanAskTheAssistantAndManageOwnAccount(String path) {
-        assertTrue(RoleAccessPolicy.permits("USER", path), path);
+        assertTrue(RoleAccessPolicy.permits("STUDENT", path, false), path);
     }
 
     @ParameterizedTest
@@ -42,19 +42,27 @@ class RoleAccessPolicyTest {
             "//api/documents", "/api/ai/conversations/../../documents", "/API/DOCUMENTS", "/api/ai/ask/",
             "/api/accounts/me/", "/api/accounts/me/../7", "/api/ai/call/greeting/x"})
     void userIsDeniedEverythingElse(String path) {
-        assertFalse(RoleAccessPolicy.permits("USER", path), path);
+        assertFalse(RoleAccessPolicy.permits("STUDENT", path, false), path);
     }
 
     @Test
     void unknownOrMissingRoleIsTreatedLikeUserNotAdmin() {
         for (String role : new String[]{null, "", " ", "admin", "Admin", "ADMIN ", "MANAGER", "ROOT"}) {
-            assertFalse(RoleAccessPolicy.permits(role, "/api/documents"), String.valueOf(role));
-            assertTrue(RoleAccessPolicy.permits(role, "/api/ai/ask/stream"), String.valueOf(role));
+            assertFalse(RoleAccessPolicy.permits(role, "/api/documents", false), String.valueOf(role));
+            assertTrue(RoleAccessPolicy.permits(role, "/api/ai/ask/stream", false), String.valueOf(role));
+        }
+    }
+
+    @Test
+    void manageGrantOpensDocumentRoutesOnly() {
+        assertTrue(RoleAccessPolicy.permits("STAFF", "/api/documents/7/ocr", true));
+        for (String path : new String[]{"/api/ai/embed", "/api/accounts", "/api/documents/../accounts", "/api/documentsx"}) {
+            assertFalse(RoleAccessPolicy.permits("STAFF", path, true), path);
         }
     }
 
     @Test
     void missingPathIsDeniedForNonAdmin() {
-        assertFalse(RoleAccessPolicy.permits("USER", null));
+        assertFalse(RoleAccessPolicy.permits("STUDENT", null, false));
     }
 }

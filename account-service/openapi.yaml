@@ -59,7 +59,9 @@ paths:
           type: string
           enum:
           - ADMIN
-          - USER
+          - STAFF
+          - LECTURER
+          - STUDENT
       - name: active
         in: query
         required: false
@@ -203,6 +205,11 @@ components:
         departmentId:
           type: integer
           format: int64
+        cohort:
+          type: integer
+          format: int32
+          minimum: 1990
+          maximum: 2100
         position:
           type: string
           maxLength: 100
@@ -211,7 +218,9 @@ components:
           type: string
           enum:
           - ADMIN
-          - USER
+          - STAFF
+          - LECTURER
+          - STUDENT
       required:
       - departmentId
       - email
@@ -232,6 +241,11 @@ components:
         departmentId:
           type: integer
           format: int64
+        cohort:
+          type: integer
+          format: int32
+          minimum: 1990
+          maximum: 2100
         position:
           type: string
           maxLength: 100
@@ -240,7 +254,9 @@ components:
           type: string
           enum:
           - ADMIN
-          - USER
+          - STAFF
+          - LECTURER
+          - STUDENT
         tempPassword:
           type: string
           maxLength: 72
@@ -264,13 +280,20 @@ components:
         departmentId:
           type: integer
           format: int64
+        cohort:
+          type: integer
+          format: int32
+          minimum: 1990
+          maximum: 2100
         position:
           type: string
         role:
           type: string
           enum:
           - ADMIN
-          - USER
+          - STAFF
+          - LECTURER
+          - STUDENT
         active:
           type: boolean
         mustChangePassword:

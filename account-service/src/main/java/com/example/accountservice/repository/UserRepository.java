@@ -27,9 +27,10 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
-    @Query("update User u set u.email = :email, u.departmentId = :departmentId, u.position = :position, u.role = :role where u.id = :id")
+    @Query("update User u set u.email = :email, u.departmentId = :departmentId, u.position = :position, u.role = :role, u.cohort = :cohort where u.id = :id")
     int updateProfile(@Param("id") long id, @Param("email") String email, @Param("departmentId") Long departmentId,
-                      @Param("position") String position, @Param("role") UserRole role);
+                      @Param("position") String position, @Param("role") UserRole role,
+                      @Param("cohort") Integer cohort);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional

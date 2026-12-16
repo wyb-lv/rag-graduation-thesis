@@ -10,12 +10,14 @@ import {
 } from 'react'
 import type { DocumentItem, OcrStatus } from '@/types'
 import {
+  changeDocumentStore,
   deleteDocument,
   embedDocument,
   fetchDocuments,
   fetchDocumentText,
   retryOcr,
   uploadDocument,
+  STORES,
 } from '@/services/documentService'
 import {
   CopyIcon,
@@ -60,6 +62,7 @@ export function OcrDemoView() {
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [busyDocId, setBusyDocId] = useState<number | null>(null)
+  const [uploadStore, setUploadStore] = useState('')
 
   const showNotice = (msg: string) => {
     setNotice(msg)
@@ -82,6 +85,17 @@ export function OcrDemoView() {
   useEffect(() => {
     void loadDocuments()
   }, [])
+
+  const handleChangeStore = async (id: number, store: string) => {
+    setError(null)
+    try {
+      await changeDocumentStore(id, store)
+      setDocuments((docs) => docs.map((d) => (d.id === id ? { ...d, store } : d)))
+      showNotice('Đã chuyển kho, quyền đọc có hiệu lực ngay.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không đổi được kho của tài liệu.')
+    }
+  }
 
   const previewDoc = documents.find((d) => d.id === previewDocId) ?? null
 
@@ -161,11 +175,17 @@ export function OcrDemoView() {
       return
     }
 
+    if (!uploadStore) {
+      setUploadError('Vui lòng chọn kho tài liệu.')
+      return
+    }
+
     setUploading(true)
     setUploadError(null)
     try {
-      await uploadDocument(file, title)
+      await uploadDocument(file, title, uploadStore)
       setUploadOpen(false)
+      setUploadStore('')
       setTitle('')
       setFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -363,6 +383,7 @@ export function OcrDemoView() {
                   <th scope="col">Dung lượng</th>
                   <th scope="col">Trạng thái OCR</th>
                   <th scope="col">Chỉ mục AI</th>
+                  <th scope="col">Kho</th>
                   <th scope="col">Ngày tải lên</th>
                   <th scope="col" className="text-right">
                     Thao tác
@@ -372,13 +393,13 @@ export function OcrDemoView() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-12 text-muted">
+                    <td colSpan={7} className="text-center py-12 text-muted">
                       Đang tải danh sách tài liệu…
                     </td>
                   </tr>
                 ) : pagedDocs.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-12 text-muted">
+                    <td colSpan={7} className="text-center py-12 text-muted">
                       {hasFilters
                         ? 'Không tìm thấy tài liệu khớp với bộ lọc.'
                         : 'Chưa có tài liệu nào được tải lên.'}
@@ -390,7 +411,7 @@ export function OcrDemoView() {
                       key={doc.id}
                       className="cursor-pointer transition-colors"
                       onClick={(e) => {
-                        if (!(e.target as HTMLElement).closest('button')) {
+                        if (!(e.target as HTMLElement).closest('button, select')) {
                           setPreviewDocId(doc.id)
                         }
                       }}
@@ -417,6 +438,21 @@ export function OcrDemoView() {
                         ) : (
                           <span className="text-xs text-muted">—</span>
                         )}
+                      </td>
+                      <td>
+                        <select
+                          value={doc.store ?? ''}
+                          onChange={(e) => void handleChangeStore(doc.id, e.target.value)}
+                          aria-label={`Kho của tài liệu ${doc.title}`}
+                          className="select-control filter-pill"
+                        >
+                          {!doc.store && <option value="">Chưa phân kho</option>}
+                          {STORES.map((store) => (
+                            <option key={store.code} value={store.code}>
+                              {store.name}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="text-muted text-xs whitespace-nowrap">
                         {doc.createdAt || '—'}
@@ -521,6 +557,27 @@ export function OcrDemoView() {
                 onChange={(e) => setTitle(e.target.value)}
                 className="field-input"
               />
+            </div>
+
+            <div>
+              <label htmlFor="ocr-doc-store" className="field-label required-label">
+                Kho tài liệu
+              </label>
+              <select
+                id="ocr-doc-store"
+                required
+                disabled={uploading}
+                value={uploadStore}
+                onChange={(e) => setUploadStore(e.target.value)}
+                className="field-input"
+              >
+                <option value="">Chọn kho…</option>
+                {STORES.map((store) => (
+                  <option key={store.code} value={store.code}>
+                    {store.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div

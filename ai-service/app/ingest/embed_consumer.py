@@ -48,6 +48,17 @@ def _fetch_document_text(document_id: int) -> Optional[str]:
     return resp.json().get("text")
 
 
+def _sync_stores():
+    """Đưa payload `kho` trong Qdrant về đúng file-service. Đọc lúc chạy chứ không lấy từ message, để job cũ nằm chờ trong
+    hàng đợi không ghi lại quyền cũ. Lỗi thì chỉ ghi log: lượt PRUNE sau (mỗi 60s) làm lại."""
+    try:
+        resp = httpx.get(f"{FILE_SERVICE_URL}/api/documents", timeout=30, headers={"X-Internal-Token": cfg.INTERNAL_TOKEN})
+        resp.raise_for_status()
+        embed_service.sync_stores({d["id"]: d["store"] for d in resp.json() if d.get("store")})
+    except Exception as e:
+        log.warning("Chưa đồng bộ được kho của tài liệu (%s)", type(e).__name__)
+
+
 def _process_job(body: dict):
     """Xử lý một job embed (UPSERT, DELETE hoặc PRUNE)."""
     document_id = body.get("documentId")
@@ -55,6 +66,7 @@ def _process_job(body: dict):
 
     if action == "PRUNE":
         embed_service.prune_vectors(set(body.get("keepIds") or []))
+        _sync_stores()
         return
 
     if action == "DELETE":
@@ -85,6 +97,7 @@ def _process_job(body: dict):
         hieu_luc_den=hieu_luc_den,
         managed=True,
     )
+    _sync_stores()  # kho có thể đã đổi trong lúc embed
 
 
 def _work(connection, channel, delivery_tag, body_bytes):

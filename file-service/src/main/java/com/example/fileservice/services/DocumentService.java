@@ -32,23 +32,25 @@ public class DocumentService {
     private final OcrJobPublisher ocrJobPublisher;
     private final FileStorageService fileStorage;
     private final EmbedJobPublisher embedJobPublisher;
+    private final AiIndexClient aiIndex;
 
     public DocumentService(DocumentRepository documentRepository, OcrJobPublisher ocrJobPublisher,
-                           FileStorageService fileStorage, EmbedJobPublisher embedJobPublisher) {
+                           FileStorageService fileStorage, EmbedJobPublisher embedJobPublisher, AiIndexClient aiIndex) {
         this.documentRepository = documentRepository;
         this.ocrJobPublisher = ocrJobPublisher;
         this.fileStorage = fileStorage;
         this.embedJobPublisher = embedJobPublisher;
+        this.aiIndex = aiIndex;
     }
 
-    public Document storeFile(MultipartFile file, String title) throws Exception {
+    public Document storeFile(MultipartFile file, String title, String store) throws Exception {
         if (file == null || file.isEmpty()) {
             throw new Exception("Tệp tài liệu rỗng!");
         }
         String originalFileName = sanitizeFileName(file.getOriginalFilename());
 
         if (!isSupported(originalFileName)) {
-            throw new Exception("Chỉ hỗ trợ định dạng PDF, DOCX và ảnh (PNG, JPG, TIFF, BMP)!");
+            throw new Exception("Chỉ hỗ trợ định dạng PDF, DOCX, TXT và ảnh (PNG, JPG, TIFF, BMP)!");
         }
 
         String storedFileName = UUID.randomUUID().toString() + "_" + originalFileName;
@@ -58,6 +60,7 @@ public class DocumentService {
 
         Document doc = new Document();
         doc.setTitle(title.isEmpty() ? originalFileName : (title.length() > 255 ? title.substring(0, 255) : title));
+        doc.setStore(store);
         doc.setOriginalFileName(originalFileName);
         doc.setStoredFileName(storedFileName);
         doc.setContentType(file.getContentType());
@@ -76,7 +79,7 @@ public class DocumentService {
             throw e;
         }
 
-        Audit.log("document.upload", "document:" + doc.getId(), "file=" + originalFileName + " size=" + file.getSize());
+        Audit.log("document.upload", "document:" + doc.getId(), "store=" + store + " file=" + originalFileName + " size=" + file.getSize());
 
         // RabbitMQ lỗi thì tài liệu vẫn PENDING và OcrJobRecovery gửi lại sau, upload vẫn thành công
         ocrJobPublisher.publish(doc.getId());
@@ -114,6 +117,18 @@ public class DocumentService {
         }
         Audit.log("document.reprocess-ocr", "document:" + doc.getId(), "file=" + doc.getOriginalFileName());
         ocrJobPublisher.publish(doc.getId());
+    }
+
+    /** Chuyển kho: đổi chỉ mục trước (lỗi thì không đổi gì), rồi mới ghi DB. DB là nguồn gốc, DocumentReconciler đối chiếu lại định kỳ. */
+    public void changeStore(Document doc, String store) throws Exception {
+        try {
+            aiIndex.setStore(doc.getId(), store);
+        } catch (RuntimeException e) {
+            log.warn("Không đổi được kho của tài liệu {} trong chỉ mục", doc.getId(), e);
+            throw new Exception("Không cập nhật được chỉ mục tìm kiếm, kho của tài liệu giữ nguyên. Thử lại sau.");
+        }
+        documentRepository.updateStore(doc.getId(), store);
+        Audit.log("document.change-store", "document:" + doc.getId(), "store=" + doc.getStore() + "->" + store);
     }
 
     public List<Document> getAllDocuments() {

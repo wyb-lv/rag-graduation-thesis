@@ -16,6 +16,9 @@ public class Document {
     private Long id;
     @Column(length = 255)
     private String title;
+    /** Kho tài liệu (mã ở account-service, bảng document_store); quyết định ai được đọc và quản lý. */
+    @Column(length = 50)
+    private String store;
     private String originalFileName;
     private String storedFileName;
     private String contentType;

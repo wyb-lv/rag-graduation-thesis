@@ -222,7 +222,7 @@ export function RightSidebar() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[12px] font-medium text-fg truncate">
-                                {excerptLabel}
+                                {chunk.source.trang ? `${chunk.source.trang} · ${excerptLabel}` : excerptLabel}
                               </span>
                               {chunk.source.score !== undefined && (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-panel text-fg-secondary font-mono flex-shrink-0">
@@ -265,8 +265,11 @@ export function RightSidebar() {
                     </div>
                     <p className="text-[11px] text-muted leading-snug">
                       {[
-                        selectedSource.dieu || selectedSource.chuong,
+                        selectedSource.trang,
+                        selectedSource.chuong,
+                        selectedSource.dieu,
                         extractKhoanRange(selectedSource.text),
+                        selectedSource.doan && `Đoạn ${selectedSource.doan}`,
                       ]
                         .filter(Boolean)
                         .join(' · ') ||

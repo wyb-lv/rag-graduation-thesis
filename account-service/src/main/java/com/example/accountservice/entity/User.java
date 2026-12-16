@@ -31,6 +31,9 @@ public class User {
     @Column(length = 100)
     private String position;
 
+    /** Khóa của sinh viên (vd 2023): hỏi đáp chỉ lấy văn bản áp dụng cho khóa này. null = không lọc theo khóa. */
+    private Integer cohort;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private UserRole role;

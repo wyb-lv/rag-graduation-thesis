@@ -59,17 +59,19 @@ def _open_bound(field, bound):
     ])
 
 
-def build_filter(kho=None, reference_date=None, khoa=None, loai_van_ban=None):
-    """Filter payload: dung kho (neu co), van ban con hieu luc tai `reference_date` (mac dinh hom nay),
+def build_filter(stores=None, reference_date=None, khoa=None, loai_van_ban=None):
+    """Filter payload: chi cac kho trong `stores`, van ban con hieu luc tai `reference_date` (mac dinh hom nay),
     neu co `khoa` cua sinh vien thi chi van ban ap dung cho khoa do (hoac khong gioi han khoa),
-    va neu co `loai_van_ban` (danh sach, vd ["thong_bao"]) thi chi cac loai van ban do."""
+    va neu co `loai_van_ban` (danh sach, vd ["thong_bao"]) thi chi cac loai van ban do.
+    `stores` = kho nguoi hoi duoc doc, da giao voi kho ho chon (api._begin); [] = khong doc duoc gi.
+    None = khong gioi han theo kho: chi cho CLI / do dac, API luon truyen danh sach."""
     ref = _to_datetime(reference_date or date.today())
     must = [
         _open_bound(cfg.FIELD_HIEU_LUC_TU, models.DatetimeRange(lte=ref)),
         _open_bound(cfg.FIELD_HIEU_LUC_DEN, models.DatetimeRange(gte=ref)),
     ]
-    if kho:
-        must.insert(0, models.FieldCondition(key=cfg.FIELD_KHO, match=models.MatchValue(value=kho)))
+    if stores is not None:
+        must.insert(0, models.FieldCondition(key=cfg.FIELD_KHO, match=models.MatchAny(any=list(stores))))
     if khoa:
         must += [
             _open_bound(cfg.FIELD_KHOA_TU, models.Range(lte=khoa)),
@@ -112,7 +114,7 @@ def _leg_prefetch(leg, query, flt, ef, top_k):
     )
 
 
-def retrieve(question, kho=None, reference_date=None, top_k=None, khoa=None, loai_van_ban=None, alt_question=None):
+def retrieve(question, stores=None, reference_date=None, top_k=None, khoa=None, loai_van_ban=None, alt_question=None):
     """Tim `top_k` (mac dinh top_k_retrieval) ung vien; moi hit: id, source, text, payload, retrieval/rerank_score.
 
     Truy van cac nhanh trong HYBRID_LEGS roi hop nhat RRF phia Qdrant. Cung mot filter duoc gan vao TUNG prefetch:
@@ -124,7 +126,7 @@ def retrieve(question, kho=None, reference_date=None, top_k=None, khoa=None, loa
     top_k = top_k or cfg.TOP_K_RETRIEVAL
     texts = [question] + ([alt_question] if alt_question and alt_question != question else [])
     legs = [(leg, query) for text in texts for leg, query in _legs(text).items()]
-    flt = build_filter(kho, reference_date, khoa, loai_van_ban)
+    flt = build_filter(stores, reference_date, khoa, loai_van_ban)
     ef = models.SearchParams(hnsw_ef=cfg.HNSW_EF)  # efSearch chi co nghia voi nhanh dense (HNSW)
 
     if len(legs) == 1:
@@ -193,11 +195,11 @@ def _qdrant_hits(points):
     ]
 
 
-def _find_hits_voice(question, top_k=None, kho=None, reference_date=None, khoa=None, loai_van_ban=None, precomputed_dense=None):
+def _find_hits_voice(question, top_k=None, stores=None, reference_date=None, khoa=None, loai_van_ban=None, precomputed_dense=None):
     """Fast-path cho cuoc goi thoai: 1x BGE-M3 + Dense Cosine Gate (loc lac de ~7ms) -> Hybrid RRF top-K, bo query_rewrite & CrossEncoder."""
     limit = top_k or cfg.VOICE_TOP_K
     dense_vec = precomputed_dense if precomputed_dense is not None else encoders.encode_texts([question])[0].tolist()
-    flt = build_filter(kho, reference_date, khoa, loai_van_ban)
+    flt = build_filter(stores, reference_date, khoa, loai_van_ban)
     ef = models.SearchParams(hnsw_ef=cfg.HNSW_EF)
     qdrant = get_qdrant()
 
@@ -241,14 +243,16 @@ def _find_hits_voice(question, top_k=None, kho=None, reference_date=None, khoa=N
     return _qdrant_hits(res.points)
 
 
-def find_hits(question, top_k=None, kho=None, reference_date=None, khoa=None, loai_van_ban=None, *, voice_mode: bool = False, precomputed_dense=None):
+def find_hits(question, top_k=None, stores=None, reference_date=None, khoa=None, loai_van_ban=None, *, voice_mode: bool = False, precomputed_dense=None):
     """Truy van hybrid + rerank + loc nguong (RERANK_MIN_SCORE): cac doan se dua vao LLM. Rong = cau hoi ngoai pham vi tai lieu.
     Khi `voice_mode=True` (chi /call/turn): dung Fast-Path Hybrid RRF + Dense Cosine Gate de giam do tre tu ~20s xuong ~0.2s."""
+    if stores is not None and not stores:
+        return []  # khong duoc doc kho nao: khoi viet lai cau hoi, khoi truy van
     if voice_mode:
         return _find_hits_voice(
             question,
             top_k=top_k,
-            kho=kho,
+            stores=stores,
             reference_date=reference_date,
             khoa=khoa,
             loai_van_ban=loai_van_ban,
@@ -256,17 +260,17 @@ def find_hits(question, top_k=None, kho=None, reference_date=None, khoa=None, lo
         )
     top_k = top_k or cfg.TOP_K_RERANK
     alt = query_rewrite.rewrite(question)
-    hits = retrieve(question, kho, reference_date, khoa=khoa, loai_van_ban=loai_van_ban, alt_question=alt)
+    hits = retrieve(question, stores, reference_date, khoa=khoa, loai_van_ban=loai_van_ban, alt_question=alt)
     hits = rerank(question, hits, top_k, alt_question=alt) if hits else []
     return [h for h in hits if h["rerank_score"] >= cfg.RERANK_MIN_SCORE]
 
 
-def ask(question, top_k=None, kho=None, reference_date=None, khoa=None, loai_van_ban=None,
+def ask(question, top_k=None, stores=None, reference_date=None, khoa=None, loai_van_ban=None,
         search_query=None, history=None):
     """Tra ve (answer, hits, in_scope). Khong con doan nao sau loc/nguong -> khong goi Groq, hits rong.
     Guard dau ra chan cau tra loi -> (GUARD_REFUSAL_ANSWER, [], False).
     `search_query` (cau doc lap do router viet lai) dung de encode / truy van / rerank; prompt tra loi van mang `question` goc."""
-    hits = find_hits(search_query or question, top_k, kho, reference_date, khoa, loai_van_ban)
+    hits = find_hits(search_query or question, top_k, stores, reference_date, khoa, loai_van_ban)
     if not hits:
         return NO_RESULT_ANSWER, [], False
     answer = generate_answer(question, hits, history)
@@ -299,7 +303,7 @@ def main():
     for question in questions:
         if not question:
             continue
-        answer, hits, _ = ask(question, kho=args.kho, reference_date=args.reference_date, khoa=args.khoa)
+        answer, hits, _ = ask(question, stores=[args.kho] if args.kho else None, reference_date=args.reference_date, khoa=args.khoa)
         for h in hits:
             print(f"Nguon: {h['source']} | score: {h['rerank_score']:.4f}")
         print(answer)

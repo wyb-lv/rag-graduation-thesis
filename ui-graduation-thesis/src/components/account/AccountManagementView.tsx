@@ -7,6 +7,7 @@ import {
   restoreAccount,
   softDeleteAccount,
   updateAccount,
+  ROLES,
 } from '@/services/accountService'
 import {
   DeactivateIcon,
@@ -54,7 +55,8 @@ export function AccountManagementView() {
     email: '',
     password: '',
     departmentId: 1,
-    role: 'USER' as UserRoleType,
+    role: 'STUDENT' as UserRoleType,
+    cohort: '',
   })
 
   const showSuccess = (msg: string) => {
@@ -108,7 +110,8 @@ export function AccountManagementView() {
       email: '',
       password: '',
       departmentId: 1,
-      role: 'USER',
+      role: 'STUDENT',
+      cohort: '',
     })
     setDialog({ kind: 'create' })
   }
@@ -121,6 +124,7 @@ export function AccountManagementView() {
       password: '',
       departmentId: acc.departmentId || 1,
       role: acc.role,
+      cohort: acc.cohort ? String(acc.cohort) : '',
     })
     setDialog({ kind, account: acc })
   }
@@ -137,6 +141,7 @@ export function AccountManagementView() {
 
     setModalError(null)
     setSubmitting(true)
+    const cohort = formData.cohort ? Number(formData.cohort) : undefined
     try {
       if (dialog.kind === 'edit') {
         const updatePayload: UpdateAccountInput = {
@@ -144,6 +149,7 @@ export function AccountManagementView() {
           departmentId: formData.departmentId,
           position: dialog.account.position ?? '',
           role: formData.role,
+          cohort,
         }
         if (trimmedPassword) {
           updatePayload.password = trimmedPassword
@@ -157,6 +163,7 @@ export function AccountManagementView() {
           password: trimmedPassword || '12345678',
           departmentId: formData.departmentId,
           role: formData.role,
+          cohort,
         }
         await createAccount(createPayload)
         showSuccess(`Đã tạo tài khoản ${createPayload.username}.`)
@@ -292,8 +299,11 @@ export function AccountManagementView() {
             className="select-control filter-pill"
           >
             <option value="ALL">Tất cả vai trò</option>
-            <option value="ADMIN">Quản trị viên (ADMIN)</option>
-            <option value="USER">Người dùng (USER)</option>
+            {ROLES.map((role) => (
+              <option key={role.value} value={role.value}>
+                {role.label} ({role.value})
+              </option>
+            ))}
           </select>
 
           <select
@@ -571,9 +581,28 @@ export function AccountManagementView() {
                     onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRoleType })}
                     className="select-control"
                   >
-                    <option value="USER">Người dùng (USER)</option>
-                    <option value="ADMIN">Quản trị viên (ADMIN)</option>
+                    {ROLES.map((role) => (
+                      <option key={role.value} value={role.value}>
+                        {role.label} ({role.value})
+                      </option>
+                    ))}
                   </select>
+                </div>
+
+                <div>
+                  <label htmlFor="acc-cohort" className="field-label">
+                    Khóa (sinh viên)
+                  </label>
+                  <input
+                    id="acc-cohort"
+                    type="number"
+                    min={1990}
+                    max={2100}
+                    placeholder="VD: 2023"
+                    value={formData.cohort}
+                    onChange={(e) => setFormData({ ...formData, cohort: e.target.value })}
+                    className="field-input"
+                  />
                 </div>
               </div>
 

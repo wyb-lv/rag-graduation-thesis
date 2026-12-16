@@ -65,11 +65,20 @@ def neutralize(text):
 _ROLES = {"user": "Người dùng", "assistant": "Trợ lý"}
 
 
+def _page_line(hit):
+    """Nhan "Trang: N" cua doan trich (payload do server ghi); tep khong phan trang thi khong co."""
+    payload = hit.get("payload") or {}
+    first, last = payload.get("trang"), payload.get("trang_cuoi")
+    if not first:
+        return ""
+    return f"Trang: {first}\n" if last in (None, first) else f"Trang: {first}-{last}\n"
+
+
 def build_user_message(question, hits, history=None):
     """Doan trich nam trong <chunk n=..> ben trong <context>, lich su (neu co) trong <history>, cau hoi trong <question>;
     du lieu deu da vo hieu hoa the. Moi tin nhan lich su gon thanh mot dong de khong gia dong "Người dùng:" / "Trợ lý:"."""
     chunks = "\n".join(
-        f'<chunk n="{i}">\nTài liệu: {" ".join(neutralize(h["source"] or "").split())}\n{neutralize(h["text"])}\n</chunk>'
+        f'<chunk n="{i}">\nTài liệu: {" ".join(neutralize(h["source"] or "").split())}\n{_page_line(h)}{neutralize(h["text"])}\n</chunk>'
         for i, h in enumerate(hits, 1)
     )
     turns = "".join(f'{_ROLES[role]}: {" ".join(neutralize(text).split())}\n' for role, text in history or ())

@@ -280,6 +280,7 @@ services:
       SEAWEEDFS_SECRET_KEY: ${SEAWEEDFS_SECRET_KEY:-file_service_secret}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?đặt INTERNAL_TOKEN trong .env}   # /internal/** (ai-service bao ket qua OCR); header X-Internal-Token
       IDENTITY_SIGNING_KEY: ${IDENTITY_SIGNING_KEY:?đặt IDENTITY_SIGNING_KEY trong .env}   # /api/documents/** chi nhan danh tinh co chu ky cua api-gateway (hoac X-Internal-Token cho GET)
+      AI_SERVICE_URL: http://ai-service:8000   # doi kho tai lieu -> cap nhat payload `kho` trong Qdrant
       <<: *java-log
     logging: *docker-logging
     ports:
@@ -309,7 +310,7 @@ services:
       MONGODB_URI: mongodb://${MONGO_USER:-hsu}:${MONGO_PASSWORD:-change_me_mongo}@mongodb:27017/?authSource=admin
     logging: *docker-logging
     ports:
-      - "127.0.0.1:8001:8000"   # Chỉ loopback: bên ngoài đi qua nginx -> api-gateway (X-User-Id phải có chữ ký của gateway; /embed chưa kiểm quyền khi gọi thẳng)
+      - "127.0.0.1:8001:8000"   # Chỉ loopback: bên ngoài đi qua nginx -> api-gateway (danh tính X-User-* phải có chữ ký của gateway; /embed, /reindex cần ADMIN hoặc X-Internal-Token)
     volumes:
       - hf_cache:/data/hf   # model embedding + reranker (~3GB), tải lần đầu khi có request /ask
       - groq_cache:/data/groq_cache

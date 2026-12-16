@@ -33,12 +33,19 @@ def create_collection(client: QdrantClient, name: str):
         optimizers_config=models.OptimizersConfigDiff(indexing_threshold=cfg.INDEXING_THRESHOLD),
     )
     # Tạo payload index để filter nhanh
-    for field in (cfg.FIELD_KHO, cfg.FIELD_DOI_TUONG, cfg.FIELD_LOAI_VAN_BAN):
+    ensure_store_index(client, name)
+    for field in (cfg.FIELD_DOI_TUONG, cfg.FIELD_LOAI_VAN_BAN):
         client.create_payload_index(name, field_name=field, field_schema=models.PayloadSchemaType.KEYWORD)
     for field in (cfg.FIELD_HIEU_LUC_TU, cfg.FIELD_HIEU_LUC_DEN):
         client.create_payload_index(name, field_name=field, field_schema=models.PayloadSchemaType.DATETIME)
     for field in (cfg.FIELD_KHOA_TU, cfg.FIELD_KHOA_DEN):
         client.create_payload_index(name, field_name=field, field_schema=models.PayloadSchemaType.INTEGER)
+
+
+def ensure_store_index(client: QdrantClient, name: str):
+    """Index của `kho` (mọi truy vấn của người dùng đều lọc theo nó). `is_tenant`: Qdrant xếp điểm cùng kho cạnh nhau trên đĩa."""
+    client.create_payload_index(name, field_name=cfg.FIELD_KHO,
+                                field_schema=models.KeywordIndexParams(type=models.KeywordIndexType.KEYWORD, is_tenant=True))
 
 
 def alias_target(client: QdrantClient, alias: Optional[str] = None) -> Optional[str]:

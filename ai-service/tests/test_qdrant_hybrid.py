@@ -84,6 +84,7 @@ def test_new_collection_defines_both_legs_and_indexes_exist_before_first_upsert(
 
     schema = info.payload_schema
     assert set(schema) == {"kho", "doi_tuong", "loai_van_ban", "hieu_luc_tu", "hieu_luc_den", "khoa_tu", "khoa_den"}
+    assert schema["kho"].params.is_tenant
     for field in ("kho", "doi_tuong", "loai_van_ban"):
         assert schema[field].data_type == models.PayloadSchemaType.KEYWORD
     for field in ("hieu_luc_tu", "hieu_luc_den"):
@@ -137,8 +138,8 @@ def test_payload_filters_on_kho_and_effective_date(client, make_collection, monk
 
     assert ids(reference_date=date(2025, 6, 1)) == {1, 4}
     assert ids(reference_date=date(2021, 6, 1)) == {1, 2, 4}
-    assert ids(reference_date=date(2035, 1, 1), kho="KHOA_A") == {1, 3}
-    assert ids(reference_date=date(2025, 6, 1), kho="KHOA_B") == set()
+    assert ids(reference_date=date(2035, 1, 1), stores=["KHOA_A"]) == {1, 3}
+    assert ids(reference_date=date(2025, 6, 1), stores=["KHOA_B"]) == set()
 
 
 def test_no_candidates_after_filtering_answers_without_calling_groq(client, make_collection, monkeypatch):
@@ -149,7 +150,7 @@ def test_no_candidates_after_filtering_answers_without_calling_groq(client, make
         raise AssertionError("khong duoc goi Groq khi khong co ung vien")
 
     monkeypatch.setattr(qm.groq_client, "chat", boom)
-    answer, hits, in_scope = qm.ask("q", kho="KHOA_KHONG_TON_TAI")
+    answer, hits, in_scope = qm.ask("q", stores=["KHOA_KHONG_TON_TAI"])
     assert (answer, hits, in_scope) == (qm.NO_RESULT_ANSWER, [], False)
 
 
@@ -189,14 +190,14 @@ def test_every_leg_respects_kho_validity_khoa_and_loai_van_ban(make_collection, 
     ref = date(2025, 6, 1)
     assert ids(reference_date=ref) == {1, 4, 5}
     assert ids(reference_date=date(2021, 6, 1)) == {1, 2, 4, 5}
-    assert ids(reference_date=ref, kho="A") == {1, 4}
+    assert ids(reference_date=ref, stores=["A"]) == {1, 4}
     assert ids(reference_date=ref, khoa=2024) == {1, 5}
     assert ids(reference_date=ref, khoa=2018) == {4, 5}
     assert ids(reference_date=ref, loai_van_ban=["thong_bao"]) == {4}
     assert ids(reference_date=ref, loai_van_ban=["quy_che", "bieu_mau"]) == {1, 5}
     assert ids(reference_date=ref, loai_van_ban=["thong_bao"], khoa=2024) == set()
     assert ids(reference_date=ref, loai_van_ban=["khong_ton_tai"]) == set()
-    assert ids(reference_date=ref, kho="A", khoa=2024, loai_van_ban=["quy_che"]) == {1}
+    assert ids(reference_date=ref, stores=["A"], khoa=2024, loai_van_ban=["quy_che"]) == {1}
 
 
 def test_validate_legs_against_real_collections(client, make_collection):
@@ -253,6 +254,6 @@ def test_second_sentence_reaches_a_chunk_the_first_cannot_and_a_chunk_in_several
 def test_filter_applies_to_both_sentences_so_the_rewrite_cannot_bring_back_an_excluded_chunk(client, make_collection, monkeypatch):
     make_collection(two_sentence_points())
     stub_by_sentence(monkeypatch, TWO_SENTENCES)
-    ids = [h["id"] for h in qm.retrieve("q", top_k=3, alt_question="alt", kho="A")]
+    ids = [h["id"] for h in qm.retrieve("q", top_k=3, alt_question="alt", stores=["A"])]
     assert 2 not in ids and 3 in ids  # diem 2 (kho B) la ket qua tot nhat cua "alt" nhung bi filter kho chan
     assert len(ids) == 3  # van du top_k du diem tot nhat bi loai: loc TRUOC khi lay top-k, khong phai cat bot ket qua sau do

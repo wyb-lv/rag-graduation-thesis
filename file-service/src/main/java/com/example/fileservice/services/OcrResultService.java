@@ -43,7 +43,7 @@ public class OcrResultService {
             return Outcome.NOT_FOUND;
         }
         if (text != null && !text.isBlank()) {
-            embedJobPublisher.publish(documentId, found.get().getTitle());
+            embedJobPublisher.publish(documentId, found.get().getTitle(), found.get().getStore());
         }
         return Outcome.RECORDED;
     }

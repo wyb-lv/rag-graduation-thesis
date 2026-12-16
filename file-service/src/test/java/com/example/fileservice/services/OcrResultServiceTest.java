@@ -31,6 +31,7 @@ class OcrResultServiceTest {
         Document doc = new Document();
         doc.setId(7L);
         doc.setTitle("Quy chế");
+        doc.setStore("hoc_vu");
         doc.setOcrStatus(status);
         doc.setOcrError("lỗi cũ");
         when(repository.findById(7L)).thenReturn(Optional.of(doc));
@@ -70,11 +71,11 @@ class OcrResultServiceTest {
         document(OcrStatus.PROCESSING);
         when(repository.markCompleted(eq(7L), eq("Điều 1. Phạm vi"), any())).thenReturn(1);
         assertEquals(Outcome.RECORDED, service.complete(7L, "Điều 1. Phạm vi"));
-        verify(embed).publish(7L, "Quy chế");
+        verify(embed).publish(7L, "Quy chế", "hoc_vu");
 
         when(repository.markCompleted(eq(7L), eq("  "), any())).thenReturn(1);
         service.complete(7L, "  ");
-        verify(embed, times(1)).publish(eq(7L), any());
+        verify(embed, times(1)).publish(eq(7L), any(), any());
     }
 
     @Test
@@ -82,7 +83,7 @@ class OcrResultServiceTest {
         document(OcrStatus.PROCESSING);
         when(repository.markCompleted(eq(7L), eq("text"), any())).thenReturn(0);
         assertEquals(Outcome.NOT_FOUND, service.complete(7L, "text"));
-        verify(embed, never()).publish(anyLong(), any());
+        verify(embed, never()).publish(anyLong(), any(), any());
     }
 
     @Test

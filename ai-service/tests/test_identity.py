@@ -11,8 +11,8 @@ from app.ingest import embed_consumer
 
 
 def test_signature_matches_the_vector_shared_with_gateway_and_java_services():
-    assert identity.sign("test-signing-key", "7", "bob", "ADMIN", "1", 1700000000) == \
-        "9a3fb5b3fda3f30317e5d33e917f288044df15ea27ed6ce3363ec4f544ec7a45"
+    assert identity.sign("test-signing-key", "7", "bob", "ADMIN", "1", 1700000000, "hoc_vu,nghien_cuu", "hoc_vu", "2023") == \
+        "3c4aa15d46a9077222dbbe256333966645375a0f4dd8c6e0d27b9559458d0522"
 
 
 def test_no_identity_headers_means_anonymous():

@@ -79,8 +79,8 @@ def test_rewrite_never_raises(groq, error):
 def pipeline(monkeypatch):
     seen = SimpleNamespace(retrieve=None, rerank_q=None, rerank_alt=None, rewrite_calls=[])
 
-    def retrieve(question, kho=None, reference_date=None, **kw):
-        seen.retrieve = (question, kho, kw)
+    def retrieve(question, stores=None, reference_date=None, **kw):
+        seen.retrieve = (question, stores, kw)
         return [HIT]
 
     def rerank(question, hits, top_k, alt_question=None):
@@ -204,8 +204,8 @@ def test_two_sentences_become_one_flat_rrf_over_dense_and_sparse_of_both(stub):
 
 
 def test_the_same_metadata_filter_reaches_every_search_of_both_sentences(stub):
-    qm.retrieve("a", alt_question="b", kho="K", khoa=2024, loai_van_ban=["thong_bao"])
-    flt = qm.build_filter("K", None, 2024, ["thong_bao"])
+    qm.retrieve("a", alt_question="b", stores=["K"], khoa=2024, loai_van_ban=["thong_bao"])
+    flt = qm.build_filter(["K"], None, 2024, ["thong_bao"])
     [(_, kwargs)] = stub.qdrant.calls
     assert len(kwargs["prefetch"]) == 4 and all(p.filter == flt for p in kwargs["prefetch"])  # loc truoc khi tim vector
     assert "query_filter" not in kwargs  # khong loc sau khi da hop nhat
