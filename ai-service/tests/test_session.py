@@ -1,9 +1,8 @@
 import asyncio
-import subprocess
-import sys
-from pathlib import Path
+import os
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 
 from app import config as cfg
 from app import session
@@ -83,22 +82,30 @@ def test_reset_clears_only_that_session():
     assert after_reset == [] and a == [] and len(b) == 2
 
 
-def test_history_keeps_only_role_and_text_not_llamaindex_metadata():
+def test_history_keeps_only_role_and_text_not_metadata():
     async def go():
         store = SessionStore()
-        s = await store.open("k")
-        Message = store.message_class
-        # LlamaIndex / ban cu co the nhet session_id vao metadata cua tin nhan; no khong duoc vao prompt
-        await s._entry.memory.aput_messages([
-            Message(role="user", content="cau hoi", additional_kwargs={"session_id": SID_A, "intent": "rag"}),
-            Message(role="assistant", content="tra loi", additional_kwargs={"session_id": SID_A}),
+        await store.append("k", [
+            {"role": "user", "content": "cau hoi", "session_id": SID_A, "intent": "rag"},
+            {"role": "assistant", "content": "tra loi", "session_id": SID_A},
         ])
-        s.release()
         return (await store.open("k")).history
 
     history = run(go())
     assert history == [("user", "cau hoi"), ("assistant", "tra loi")]
     assert SID_A not in repr(history)
+
+
+def test_stored_state_is_trimmed_to_the_turn_window(monkeypatch):
+    monkeypatch.setattr(cfg, "SESSION_MAX_TURNS", 2)
+
+    async def go():
+        store = SessionStore()
+        for i in range(5):
+            await turn(store, "k", f"q{i}", f"a{i}")
+        return await store.messages("k")
+
+    assert [m["content"] for m in run(go())] == ["q3", "a3", "q4", "a4"]
 
 
 def test_window_is_capped_by_turns(monkeypatch):
@@ -175,14 +182,14 @@ def test_previous_was_clarify_is_true_only_when_the_last_stored_answer_was_a_cla
     assert run(go()) == [True, False, False]
 
 
-def test_intent_and_facts_survive_a_new_store_on_the_same_sqlite_file(tmp_path):
-    uri = f"sqlite+aiosqlite:///{(tmp_path / 's.db').as_posix()}"
+def test_intent_and_facts_survive_a_new_store_on_the_same_checkpointer():
+    saver = InMemorySaver()
 
     async def write():
-        await turn(SessionStore(uri), "k", "q", "Ban hoi khoa nao?", intent="clarify", facts={"khoa": 2023})
+        await turn(SessionStore(saver), "k", "q", "Ban hoi khoa nao?", intent="clarify", facts={"khoa": 2023})
 
     async def read():
-        return await SessionStore(uri).open("k")  # store moi = nhu sau khi restart
+        return await SessionStore(saver).open("k")  # store moi = nhu sau khi restart
 
     run(write())
     s = run(read())
@@ -190,46 +197,61 @@ def test_intent_and_facts_survive_a_new_store_on_the_same_sqlite_file(tmp_path):
     assert s.facts == {"khoa": 2023} and s.previous_was_clarify is True
 
 
-def test_a_new_llamaindex_memory_with_the_same_id_and_uri_sees_earlier_messages(tmp_path):
-    from llama_index.core.base.llms.types import ChatMessage
-    from llama_index.core.memory import Memory
+def test_a_turn_older_than_the_ttl_is_forgotten_even_before_mongodb_removes_it(monkeypatch):
+    saver = InMemorySaver()
+    run(turn(SessionStore(saver), "k", "q", "a"))
+    monkeypatch.setattr(cfg, "SESSION_TTL_S", -1)  # moi luot deu "cu hon TTL"
 
-    uri = f"sqlite+aiosqlite:///{(tmp_path / 'm.db').as_posix()}"
-    def tok(text):
-        return range(len(text))
+    async def read():
+        store = SessionStore(saver)
+        return (await store.open("k")).history, await store.messages("k")
+
+    assert run(read()) == ([], [])
+
+
+@pytest.mark.integration
+def test_mongodb_keeps_sessions_across_restarts_with_a_ttl_index(monkeypatch):
+    from pymongo import MongoClient
+    from pymongo.errors import PyMongoError
+
+    uri, db = os.environ.get("TEST_MONGODB_URI", "mongodb://localhost:27017"), "hsu_chatbot_session_test"
+    monkeypatch.setattr(cfg, "MONGODB_URI", uri)
+    monkeypatch.setattr(cfg, "MONGODB_DB", db)
+    probe = MongoClient(uri, serverSelectionTimeoutMS=1000)
+    try:
+        probe.admin.command("ping")
+    except PyMongoError:
+        probe.close()
+        pytest.skip("khong ket noi duoc MongoDB (dat TEST_MONGODB_URI)")
+    probe.drop_database(db)
+    checkpoints = probe[db]["session_checkpoints"]
+
+    def ttl():
+        return checkpoints.index_information()["created_at_1"]["expireAfterSeconds"]
 
     async def go():
-        first = Memory.from_defaults(session_id="S1", token_limit=800, tokenizer_fn=tok, async_database_uri=uri)
-        await first.aput(ChatMessage(role="user", content="nho giup toi"))
-        second = Memory.from_defaults(session_id="S1", token_limit=800, tokenizer_fn=tok, async_database_uri=uri)
-        other = Memory.from_defaults(session_id="S2", token_limit=800, tokenizer_fn=tok, async_database_uri=uri)
-        return [m.content for m in await second.aget()], await other.aget()
+        first = SessionStore()
+        await turn(first, "k", "q", "a", intent="clarify", facts={"khoa": 2023})
+        first.close()
+        assert ttl() == cfg.SESSION_TTL_S
 
-    seen, other = run(go())
-    assert seen == ["nho giup toi"] and other == []
+        monkeypatch.setattr(cfg, "SESSION_TTL_S", 60)  # doi cau hinh roi restart: index cu duoc thay
+        second = SessionStore()
+        assert ttl() == 60
+        s = await second.open("k")
+        assert s.history == [("user", "q"), ("assistant", "a")]
+        assert s.facts == {"khoa": 2023} and s.previous_was_clarify is True
+        s.release()
+        (await second.open("k", reset=True)).release()
+        assert checkpoints.count_documents({"thread_id": "k"}) == 0
+        assert probe[db]["session_checkpoint_writes"].count_documents({"thread_id": "k"}) == 0
+        second.close()
 
-
-def test_sqlite_row_older_than_the_ttl_is_forgotten_when_its_session_is_opened_again(tmp_path, monkeypatch):
-    uri = f"sqlite+aiosqlite:///{(tmp_path / 's.db').as_posix()}"
-    run(turn(SessionStore(uri), "k", "q", "a"))
-    monkeypatch.setattr(cfg, "SESSION_TTL_S", -1)  # moi dong deu "cu hon TTL"
-    s = run(SessionStore(uri).open("k"))
-    assert s.history == []
-
-
-def test_sqlite_sweep_deletes_expired_sessions_nobody_comes_back_for(tmp_path, monkeypatch):
-    uri = f"sqlite+aiosqlite:///{(tmp_path / 's.db').as_posix()}"
-    monkeypatch.setattr(cfg, "SESSION_STORE", "sqlite")
-
-    async def go():
-        old = SessionStore(uri)
-        await turn(old, "abandoned", "q", "a")
-        monkeypatch.setattr(cfg, "SESSION_TTL_S", -1)
-        fresh = SessionStore(uri)
-        await fresh.open("someone-else")  # lan open dau tien kich hoat sweep
-        return await fresh._chat_store.get_messages("abandoned", status=None)
-
-    assert run(go()) == []
+    try:
+        run(go())
+    finally:
+        probe.drop_database(db)
+        probe.close()
 
 
 def test_two_first_requests_get_the_same_store(monkeypatch):
@@ -240,21 +262,6 @@ def test_two_first_requests_get_the_same_store(monkeypatch):
 
     a, b, c = run(go())
     assert a is b is c
-
-
-@pytest.mark.parametrize("env, ok, needle", [
-    ({"SESSION_STORE": "sqlite", "SESSION_DB_URI": "sqlite+aiosqlite:////data/s.db"}, True, ""),
-    ({"SESSION_STORE": "sqlite"}, False, "SESSION_DB_URI"),
-    ({"SESSION_STORE": "mongodb"}, False, "sqlite"),
-])
-def test_config_validates_the_session_store(env, ok, needle):
-    root = Path(__file__).resolve().parent.parent
-    base = {k: v for k, v in __import__("os").environ.items() if not k.startswith(("SESSION_", "ROUTER_"))}
-    # load_dotenv(override=True) cua config.py se de `.env` cua may dev len env cua test, nen bo no di trong tien trinh con
-    done = subprocess.run([sys.executable, "-I", "-c", "import sys, dotenv; sys.path.insert(0, '.'); dotenv.load_dotenv = lambda *a, **k: False; import app.config"],
-                          cwd=root, env={**base, **env}, capture_output=True, text=True)
-    assert (done.returncode == 0) is ok, done.stderr
-    assert needle in done.stderr
 
 
 # ---- TTL, LRU, lock ----
@@ -378,13 +385,13 @@ def test_concurrent_evict_handles_entry_popped_across_await(monkeypatch):
         entry = store._entries["stale"]
         entry.used -= cfg.SESSION_TTL_S + 1
 
-        orig_areset = type(entry.memory).areset
+        orig_clear = store.clear
 
-        async def slow_areset(self):
+        async def slow_clear(key):
             await asyncio.sleep(0.01)
-            await orig_areset(self)
+            await orig_clear(key)
 
-        monkeypatch.setattr(type(entry.memory), "areset", slow_areset)
+        monkeypatch.setattr(store, "clear", slow_clear)
         s1, s2 = await asyncio.gather(store.open("s1"), store.open("s2"))
         s1.release()
         s2.release()
@@ -400,15 +407,15 @@ def test_concurrent_evict_does_not_wipe_reopened_entry_and_delete_404_never_allo
         old_entry = store._entries["reopen"]
         old_entry.used -= cfg.SESSION_TTL_S + 1
 
-        orig_areset = type(old_entry.memory).areset
+        orig_clear = store.clear
         started = asyncio.Event()
 
-        async def slow_areset(self):
+        async def slow_clear(key):
             started.set()
             await asyncio.sleep(0.03)
-            await orig_areset(self)
+            await orig_clear(key)
 
-        monkeypatch.setattr(type(old_entry.memory), "areset", slow_areset)
+        monkeypatch.setattr(store, "clear", slow_clear)
 
         t1 = asyncio.create_task(store.open("other1"))
         await started.wait()

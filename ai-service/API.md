@@ -58,11 +58,10 @@ Cau hinh tap trung o `app/config.py` (nap `.env` bang `load_dotenv(..., override
 | `ROUTER_MIN_CONFIDENCE` / `ROUTER_BLOCK_CONFIDENCE` / `ROUTER_OFFTOPIC_CONFIDENCE` / `ROUTER_CLARIFY_CONFIDENCE` | `0.5` / `0.7` / `0.8` / `0.7` | Quyet dinh duoi nguong thi coi la `rag` |
 | `ROUTER_HISTORY_TURNS` | `3` | So luot lich su gui cho router |
 | `ROUTER_REASONING_EFFORT` | `low` | Khong dat `none` voi gemini-3.5-flash-lite: `standalone_query` lap vo han |
-| `SESSION_STORE` / `SESSION_DB_URI` | `memory` / (rong) | `memory`: SQLite trong RAM (mat khi restart). `sqlite`: file `sqlite+aiosqlite:///...`, can volume |
-| `SESSION_TTL_S` / `SESSION_MAX_SESSIONS` | `1800` / `200` | Het han (tu luot luu cuoi) hoac vuot so session thi xoa (LRU) |
+| `SESSION_TTL_S` / `SESSION_MAX_SESSIONS` | `1800` / `200` | Het han (tu luot luu cuoi, index TTL cua MongoDB xoa) hoac vuot so session thi xoa (LRU) |
 | `SESSION_MAX_TURNS` / `SESSION_MAX_HISTORY_TOKENS` | `6` / `1500` | Cua so lich su dua vao prompt: lay cai nho hon |
-| `MONGODB_URI` | `mongodb://localhost:27017` | Luu tru hoi thoai lau dai (luon bat), vd `mongodb://user:pass@mongodb:27017/?authSource=admin` (`session_id` la khoa cuoc hoi thoai) |
-| `MONGODB_DB` / `MONGODB_TIMEOUT_MS` | `hsu_chatbot` / `2000` | Ten database / thoi gian cho chon server. MongoDB chet thi moi luot hoi dap cham them toi chung nay (cau tra loi van duoc tra) |
+| `MONGODB_URI` | `mongodb://localhost:27017` | Luu session va luu tru hoi thoai lau dai (luon bat), vd `mongodb://user:pass@mongodb:27017/?authSource=admin` (`session_id` la khoa cuoc hoi thoai) |
+| `MONGODB_DB` / `MONGODB_TIMEOUT_MS` | `hsu_chatbot` / `2000` | Ten database / thoi gian cho chon server. MongoDB chet thi moi luot hoi dap cham them toi vai lan chung nay (cau tra loi van duoc tra, khong co lich su) |
 | `INTERNAL_TOKEN` | (rong) | Token xac thuc header `X-Internal-Token` khi goi `/internal/**` cua `file-service` |
 | `STT_PROVIDER` / `STT_MODEL` / `ELEVENLABS_STT_MODEL` | `elevenlabs` / `whisper-large-v3` / `scribe_v2` | Provider STT (`elevenlabs` \| `groq`); `elevenlabs` fallback ve Groq Whisper khi loi/cooldown |
 | `STT_LANGUAGE` / `STT_VAD_ENERGY_THRESHOLD_DB` | `vi` / `-38.0` | Ngon ngu nhan dien & nguong nang luong VAD (dBFS) |
@@ -127,7 +126,7 @@ Gui cau hoi, nhan cau tra loi cua LLM kem nguon trich dan.
 | `reference_date` | date | khong | hom nay | Chi lay van ban con hieu luc tai ngay nay |
 | `khoa` | int | khong | - | Khoa cua sinh vien (`1990`-`2100`); loc theo `khoa_tu`/`khoa_den` |
 | `loai_van_ban` | string[] | khong | - | Chi tim trong cac loai van ban nay: `quy_che`, `quy_dinh`, `thong_bao`, `bieu_mau`, `huong_dan`, `khac` (chunker suy ra tu ten tai lieu). Bo trong hoac `[]` = khong loc; gia tri khong ton tai thi khong co doan nao (`in_scope=false`) |
-| `session_id` | string (UUID) | khong | server tao UUID v4 | Khong phai UUID -> `400`. Phai gui lai gia tri server tra ve de cac cau hoi lien tuc dung chung lich su; id chua tung thay (het han, server restart voi `memory`) la session moi |
+| `session_id` | string (UUID) | khong | server tao UUID v4 | Khong phai UUID -> `400`. Phai gui lai gia tri server tra ve de cac cau hoi lien tuc dung chung lich su; id chua tung thay (vd da het han) la session moi |
 | `reset` | bool | khong | `false` | Xoa lich su session truoc khi xu ly request nay (khong can route `DELETE` moi) |
 
 Server khong bao gio nhan lich su tu client: moi truong khac ngoai bang tren (ke ca `history`) bi bo qua.
@@ -246,7 +245,7 @@ data: [DONE]
 
 Luu y rieng tu: goi Gemini free tier cho phep Google dung noi dung de cai thien san pham; goi tra phi thi khong.
 
-**Session.** Moi `session_id` giu lich su ngan han cua cuoc tro chuyen de hieu cau follow up. Server lay `session_id` tu body (hoac tao moi va tra lai trong response / su kien `sources`); FE (`ChatContext.tsx`) da luu va gui lai gia tri nay o cac cau tiep theo. `khoa` va `kho` hop le cua cac request truoc duoc nho trong session va dung lam bo loc khi request sau khong gui; gia tri trong request luon de len gia tri da luu; `reference_date` khong bao gio duoc luu. Cac luot `rag`, `clarify` va small talk duoc luu sau khi tra loi xong; `injection`, `off_topic`, cau bi guard dau ra chan va stream loi khong duoc luu. Het han sau `SESSION_TTL_S` (mac dinh 30 phut tu luot cuoi) hoac khi qua `SESSION_MAX_SESSIONS`. Mac dinh lich su nam trong RAM va mat khi restart; `SESSION_STORE=sqlite` luu file va con sau khi restart. Session khong luu vinh vien: het han, bi LRU loai hoac `reset` deu xoa, va chi giu `SESSION_MAX_TURNS` luot gan nhat. Khong mo duoc session store thi request van duoc tra loi, chi khong co lich su.
+**Session.** Moi `session_id` giu lich su ngan han cua cuoc tro chuyen de hieu cau follow up. Server lay `session_id` tu body (hoac tao moi va tra lai trong response / su kien `sources`); FE (`ChatContext.tsx`) da luu va gui lai gia tri nay o cac cau tiep theo. `khoa` va `kho` hop le cua cac request truoc duoc nho trong session va dung lam bo loc khi request sau khong gui; gia tri trong request luon de len gia tri da luu; `reference_date` khong bao gio duoc luu. Cac luot `rag`, `clarify` va small talk duoc luu sau khi tra loi xong; `injection`, `off_topic`, cau bi guard dau ra chan va stream loi khong duoc luu. Het han sau `SESSION_TTL_S` (mac dinh 30 phut tu luot cuoi) hoac khi qua `SESSION_MAX_SESSIONS`. Lich su la state cua mot thread LangGraph luu trong MongoDB (collection `session_checkpoints`, `session_checkpoint_writes`) nen con sau khi restart. Session khong luu vinh vien: het han, bi LRU loai hoac `reset` deu xoa, va chi giu `SESSION_MAX_TURNS` luot gan nhat. Khong mo duoc session store thi request van duoc tra loi, chi khong co lich su.
 
 **Bao mat session.** Neu gateway gui header `X-User-Id` (api-gateway lam viec nay sau khi xac thuc JWT) thi khoa luu tru la `user:session_id`, nen biet UUID cua nguoi khac cung khong doc duoc lich su. Neu khong co header, `session_id` la bi mat mang theo nguoi dung (bearer): ai biet UUID thi doc/ghi duoc session do. Trong `docker-compose.yml`, cong `8001` cua ai-service chi bind `127.0.0.1` tren may host de tranh client ben ngoai tu dat `X-User-Id`.
 

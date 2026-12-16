@@ -26,7 +26,7 @@ api-gateway ×N ── JWT, RBAC, CORS, routing, aggregated Swagger UI
       │     RabbitMQ ───────────────┐
       │                             ▼
       └─► ai-service :8000 (host :8001) ──► Qdrant (vectors)
-               │                      ├──► MongoDB (conversation history)
+               │                      ├──► MongoDB (conversation history, session memory)
                │                      ├──► Gemini (router), Groq (Qwen, Whisper)
                └── OCR of scanned pages ──► PaddleOCR-VL (layout API + vLLM, needs a GPU)
 ```

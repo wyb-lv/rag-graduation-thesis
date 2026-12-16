@@ -39,7 +39,9 @@ def no_real_mongodb(request, monkeypatch):
     """Test khong danh dau `integration` khong mo AsyncMongoClient that (tranh timeout 2s va ro ri task khi TestClient bo qua lifespan)."""
     if request.node.get_closest_marker("integration"):
         return
-    from app import conversations
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from app import conversations, session
 
     class _NoopCollection:
         async def create_index(self, *args, **kwargs):
@@ -50,6 +52,7 @@ def no_real_mongodb(request, monkeypatch):
 
     noop = _NoopCollection()
     monkeypatch.setattr(conversations, "collection", lambda: noop)
+    monkeypatch.setattr(session, "_mongo_saver", InMemorySaver)  # session trong RAM cho test
 
 
 TEST_SIGNING_KEY = "test-signing-key"
