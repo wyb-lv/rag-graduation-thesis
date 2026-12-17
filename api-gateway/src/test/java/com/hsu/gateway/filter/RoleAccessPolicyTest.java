@@ -19,6 +19,23 @@ class RoleAccessPolicyTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "STAFF", "LECTURER", "STUDENT"})
+    void everyRoleInheritsTheUserUseCases(String role) {
+        assertTrue(RoleAccessPolicy.permits(role, "/api/ai/ask/stream", false), role);
+        assertTrue(RoleAccessPolicy.permits(role, "/api/ai/conversations", false), role);
+        assertTrue(RoleAccessPolicy.permits(role, "/api/accounts/me/change-password", false), role);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"STAFF", "LECTURER", "STUDENT"})
+    void onlyAdminAddsFileAndAccountManagement(String role) {
+        assertFalse(RoleAccessPolicy.permits(role, "/api/documents", false), role);
+        assertFalse(RoleAccessPolicy.permits(role, "/api/accounts", false), role);
+        assertTrue(RoleAccessPolicy.permits("ADMIN", "/api/documents", false));
+        assertTrue(RoleAccessPolicy.permits("ADMIN", "/api/accounts", false));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {
             "/api/ai/ask", "/api/ai/ask/stream", "/api/ai/ask/voice/stream", "/api/ai/stt", "/api/ai/tts",
             "/api/ai/call/greeting", "/api/ai/call/turn",
