@@ -12,15 +12,18 @@ import type { DocumentItem, OcrStatus } from '@/types'
 import {
   changeDocumentStore,
   deleteDocument,
+  downloadDocument,
   embedDocument,
   fetchDocuments,
   fetchDocumentText,
+  getStoreName,
   retryOcr,
   uploadDocument,
   STORES,
 } from '@/services/documentService'
 import {
   CopyIcon,
+  DownloadIcon,
   EyeIcon,
   RefreshIcon,
   SearchIcon,
@@ -38,6 +41,7 @@ export function OcrDemoView() {
   // Toolbar & Pagination
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<'ALL' | OcrStatus>('ALL')
+  const [storeFilter, setStoreFilter] = useState<'ALL' | string>('ALL')
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(10)
 
@@ -134,9 +138,10 @@ export function OcrDemoView() {
         doc.title.toLowerCase().includes(keyword) ||
         (doc.fileName || '').toLowerCase().includes(keyword)
       const matchStatus = statusFilter === 'ALL' || doc.ocrStatus === statusFilter
-      return matchSearch && matchStatus
+      const matchStore = storeFilter === 'ALL' || doc.store === storeFilter
+      return matchSearch && matchStatus && matchStore
     })
-  }, [documents, searchTerm, statusFilter])
+  }, [documents, searchTerm, statusFilter, storeFilter])
 
   const totalPages = Math.max(1, Math.ceil(filteredDocs.length / pageSize))
   const safePage = Math.min(page, totalPages - 1)
@@ -145,8 +150,10 @@ export function OcrDemoView() {
   const closeUploadModal = () => {
     if (uploading) return
     setUploadOpen(false)
+    setUploadStore('')
     setTitle('')
     setFile(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
     setUploadError(null)
     setDragActive(false)
   }
@@ -228,6 +235,19 @@ export function OcrDemoView() {
     }
   }
 
+  const handleDownload = async (doc: DocumentItem) => {
+    if (busyDocId === doc.id) return
+    setBusyDocId(doc.id)
+    setError(null)
+    try {
+      await downloadDocument(doc.id, doc.fileName || doc.title || `document-${doc.id}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể tải tệp gốc.')
+    } finally {
+      setBusyDocId(null)
+    }
+  }
+
   const handleCopyText = () => {
     if (!previewText) return
     void navigator.clipboard.writeText(previewText)
@@ -267,7 +287,7 @@ export function OcrDemoView() {
     }
   }
 
-  const hasFilters = Boolean(searchTerm.trim()) || statusFilter !== 'ALL'
+  const hasFilters = Boolean(searchTerm.trim()) || statusFilter !== 'ALL' || storeFilter !== 'ALL'
 
   return (
     <section className="flex-1 overflow-y-auto p-6 sm:p-10 text-fg select-text">
@@ -339,12 +359,30 @@ export function OcrDemoView() {
             <option value="FAILED">Lỗi xử lý</option>
           </select>
 
+          <select
+            value={storeFilter}
+            onChange={(e) => {
+              setStoreFilter(e.target.value)
+              setPage(0)
+            }}
+            aria-label="Lọc theo kho tài liệu"
+            className="select-control filter-pill"
+          >
+            <option value="ALL">Tất cả kho</option>
+            {STORES.map((store) => (
+              <option key={store.code} value={store.code}>
+                {store.name}
+              </option>
+            ))}
+          </select>
+
           {hasFilters && (
             <button
               type="button"
               onClick={() => {
                 setSearchTerm('')
                 setStatusFilter('ALL')
+                setStoreFilter('ALL')
                 setPage(0)
               }}
               className="button button--secondary !min-h-[38px] !py-1.5 !px-4 !text-sm"
@@ -470,16 +508,27 @@ export function OcrDemoView() {
                             </button>
                           )}
 
-                          {doc.ocrStatus === 'FAILED' && (
+                          {(doc.ocrStatus === 'FAILED' || doc.ocrStatus === 'COMPLETED') && (
                             <button
                               type="button"
                               disabled={busyDocId === doc.id}
                               onClick={() => void handleRetry(doc.id)}
                               className="button button--secondary !min-h-[32px] !px-3 !py-1 !text-xs"
                             >
-                              Thử lại OCR
+                              {doc.ocrStatus === 'FAILED' ? 'Thử lại OCR' : 'OCR lại'}
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            disabled={busyDocId === doc.id}
+                            aria-label={`Tải tệp gốc ${doc.title}`}
+                            title="Tải tệp gốc"
+                            onClick={() => void handleDownload(doc)}
+                            className="button row-action"
+                          >
+                            <DownloadIcon />
+                          </button>
 
                           <button
                             type="button"
@@ -538,12 +587,12 @@ export function OcrDemoView() {
           </p>
 
           {uploadError && (
-            <div role="alert" className="notice-banner notice-banner--error mb-4">
+            <div id="ocr-upload-error" role="alert" className="notice-banner notice-banner--error mb-4">
               {uploadError}
             </div>
           )}
 
-          <form onSubmit={handleUpload} className="space-y-5">
+          <form onSubmit={handleUpload} noValidate className="space-y-5">
             <div>
               <label htmlFor="ocr-doc-title" className="field-label">
                 Tiêu đề tài liệu (không bắt buộc)
@@ -569,6 +618,8 @@ export function OcrDemoView() {
                 disabled={uploading}
                 value={uploadStore}
                 onChange={(e) => setUploadStore(e.target.value)}
+                aria-invalid={Boolean(uploadError && !uploadStore) || undefined}
+                aria-describedby={uploadError ? 'ocr-upload-error' : undefined}
                 className="field-input"
               >
                 <option value="">Chọn kho…</option>
@@ -608,6 +659,8 @@ export function OcrDemoView() {
                 accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
                 disabled={uploading}
                 onChange={handleFileChange}
+                aria-invalid={Boolean(uploadError && !file) || undefined}
+                aria-describedby={uploadError ? 'ocr-upload-error' : undefined}
                 className="block w-full text-sm text-muted file:mr-3 file:py-2 file:px-4 file:rounded-full file:border file:border-stroke-strong file:text-xs file:font-semibold file:bg-elevated file:text-fg hover:file:bg-hover cursor-pointer"
               />
               {file && (
@@ -628,7 +681,7 @@ export function OcrDemoView() {
               </button>
               <button
                 type="submit"
-                disabled={uploading || !file}
+                disabled={uploading}
                 className="button button--primary"
               >
                 {uploading ? 'Đang tải lên…' : 'Tải lên & Chạy OCR'}
@@ -657,16 +710,25 @@ export function OcrDemoView() {
                   {previewDoc.isEmbedded ? '✓ Đã nạp AI' : '+ Nạp Vector AI'}
                 </button>
               )}
-              {previewDoc.ocrStatus === 'FAILED' && (
+              {(previewDoc.ocrStatus === 'FAILED' || previewDoc.ocrStatus === 'COMPLETED') && (
                 <button
                   type="button"
                   disabled={busyDocId === previewDoc.id}
                   onClick={() => void handleRetry(previewDoc.id)}
                   className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
                 >
-                  Thử lại OCR
+                  {previewDoc.ocrStatus === 'FAILED' ? 'Thử lại OCR' : 'OCR lại'}
                 </button>
               )}
+              <button
+                type="button"
+                disabled={busyDocId === previewDoc.id}
+                onClick={() => void handleDownload(previewDoc)}
+                className="button button--secondary !min-h-[34px] !px-3.5 !py-1 !text-xs"
+              >
+                <DownloadIcon className="w-3.5 h-3.5" />
+                <span>Tải tệp gốc</span>
+              </button>
               <button
                 type="button"
                 disabled={!previewText || loadingText}
@@ -680,7 +742,7 @@ export function OcrDemoView() {
           }
         >
           <p className="text-xs text-muted mb-4">
-            Tệp gốc: {previewDoc.fileName || 'document.pdf'} · Dung lượng: {previewDoc.fileSize || '—'} · Ngày tải: {previewDoc.createdAt || '—'}
+            Tệp gốc: {previewDoc.fileName || 'document.pdf'} · Kho: {getStoreName(previewDoc.store)} · Dung lượng: {previewDoc.fileSize || '—'} · Ngày tải: {previewDoc.createdAt || '—'}
           </p>
 
           <div className="max-h-[62dvh] min-h-[260px] overflow-y-auto rounded-xl border border-stroke bg-canvas p-5">

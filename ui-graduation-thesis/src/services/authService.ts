@@ -1,3 +1,5 @@
+import type { UserRoleType } from '@/types'
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:9090').replace(/\/+$/, '')
 
 export interface LoginResponse {
@@ -42,6 +44,48 @@ export async function changePasswordApi(accessToken: string, currentPassword: st
   if (res.status === 400) throw new Error('Mật khẩu mới không hợp lệ (8–72 ký tự).')
   const err = await res.json().catch(() => ({}))
   throw new Error(err.message || err.detail || `Đổi mật khẩu không thành công (${res.status})`)
+}
+
+export interface MyProfile {
+  username?: string
+  email?: string
+  departmentId?: number
+  role?: UserRoleType
+  cohort?: number
+}
+
+/** Lấy hồ sơ tài khoản hiện tại (bao gồm vai trò và khóa từ CSDL). */
+export async function fetchMyProfile(): Promise<MyProfile | null> {
+  try {
+    const res = await authFetch(`${API_BASE_URL}/api/accounts/me`)
+    if (!res.ok) return null
+    const data = await res.json()
+    return {
+      username: typeof data.username === 'string' ? data.username : undefined,
+      email: typeof data.email === 'string' ? data.email : undefined,
+      departmentId: typeof data.departmentId === 'number' ? data.departmentId : undefined,
+      role: typeof data.role === 'string' ? (data.role as UserRoleType) : undefined,
+      cohort: typeof data.cohort === 'number' ? data.cohort : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Tự đổi mật khẩu khi đã đăng nhập (UC-03), tự làm mới access token nếu hết hạn. */
+export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const res = await authFetch(`${API_BASE_URL}/api/accounts/me/change-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  })
+  if (res.ok) return
+  const err = await res.json().catch(() => ({}))
+  const msg = err.message || err.detail
+  if (res.status === 400) {
+    throw new Error(typeof msg === 'string' && msg.trim() ? msg : 'Mật khẩu hiện tại không đúng hoặc mật khẩu mới không hợp lệ (8–72 ký tự).')
+  }
+  throw new Error(typeof msg === 'string' && msg.trim() ? msg : `Đổi mật khẩu không thành công (${res.status})`)
 }
 
 /** Role trong access token. Chỉ để ẩn / hiện giao diện: quyền thật do api-gateway kiểm tra từng request. */

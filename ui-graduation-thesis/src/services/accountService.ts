@@ -11,6 +11,10 @@ export const ROLES: { value: UserRoleType; label: string }[] = [
   { value: 'ADMIN', label: 'Quản trị viên' },
 ]
 
+export function getRoleLabel(role?: UserRoleType | string): string {
+  return ROLES.find((r) => r.value === role)?.label ?? (role || 'Người dùng')
+}
+
 function normalizeRole(role: unknown): UserRoleType {
   return ROLES.find((r) => r.value === role)?.value ?? 'STUDENT'
 }

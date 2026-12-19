@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Conversation, Message, User, SourceCitation, ActiveView } from '@/types'
+import type { Conversation, Message, User, SourceCitation, ActiveView, UserRoleType } from '@/types'
 import rawData from '@/data/conversations.json'
 import {
   askQuestionStream,
@@ -8,7 +8,8 @@ import {
   getConversationMessages,
   listConversations,
 } from '@/services/conversationService'
-import { bumpAuthEpoch, getRole, logoutApi } from '@/services/authService'
+import { bumpAuthEpoch, fetchMyProfile, getKhoa, getRole, logoutApi } from '@/services/authService'
+import { ROLES } from '@/services/accountService'
 
 export type RightSidebarTab = 'hidden' | 'sources' | 'detail'
 
@@ -21,6 +22,10 @@ interface ChatContextType {
   token: string | null
   /** ADMIN dùng mọi tính năng; STAFF, LECTURER, STUDENT chỉ hỏi đáp AI. */
   isAdmin: boolean
+  userRole: UserRoleType
+  userCohort: number | undefined
+  selectedStore: string
+  setSelectedStore: (store: string) => void
   currentUser: string | null
   loginSuccess: (token: string, username: string) => void
   logout: () => void
@@ -89,7 +94,15 @@ const ChatContext = createContext<ChatContextType | null>(null)
 export function ChatProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('accessToken'))
   const [currentUser, setCurrentUser] = useState<string | null>(() => localStorage.getItem('username'))
+  const [profileCohort, setProfileCohort] = useState<number | undefined>(undefined)
+  const [profileRole, setProfileRole] = useState<UserRoleType | undefined>(undefined)
+  const [selectedStore, setSelectedStore] = useState<string>('')
   const [activeView, setActiveView] = useState<ActiveView>('chat')
+
+  const rawRole = getRole(token)
+  const effectiveRole = profileRole ?? rawRole
+  const userRole: UserRoleType = ROLES.find((r) => r.value === effectiveRole)?.value ?? 'STUDENT'
+  const userCohort = profileCohort ?? getKhoa()
 
   const [isLeftSidebarExpanded, setIsLeftSidebarExpanded] = useState(false)
   const [rightSidebarTab, setRightSidebarTab] = useState<RightSidebarTab>('hidden')
@@ -164,6 +177,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('khoa')
     setToken(null)
     setCurrentUser(null)
+    setProfileCohort(undefined)
+    setProfileRole(undefined)
+    setSelectedStore('')
     setActiveView('chat')
   }
 
@@ -194,6 +210,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (!token) {
       navSeq.current++
       sessionIds.current.clear()
+      setProfileCohort(undefined)
+      setProfileRole(undefined)
+      setSelectedStore('')
       setConversations([])
       setActiveChatId(null)
       setCurrentMessages([])
@@ -202,6 +221,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       return
     }
     let cancelled = false
+    fetchMyProfile().then((profile) => {
+      if (!cancelled && profile) {
+        setProfileCohort(profile.cohort)
+        setProfileRole(profile.role)
+      }
+    })
     listConversations()
       .then((list) => {
         if (cancelled) return
@@ -342,7 +367,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             )
           }
         },
-      }, undefined, sessionIds.current.get(chatId), controller.signal)
+      }, undefined, sessionIds.current.get(chatId), controller.signal, selectedStore || undefined)
 
       if (controller.signal.aborted) return
       const finalBotMsg: Message = {
@@ -466,7 +491,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             )
           }
         },
-      }, { signal: controller.signal }, sessionIds.current.get(chatId))
+      }, { signal: controller.signal, kho: selectedStore || undefined }, sessionIds.current.get(chatId))
 
       if (controller.signal.aborted) return
       const finalBotMsg: Message = {
@@ -503,7 +528,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         activeView,
         setActiveView,
         token,
-        isAdmin: getRole(token) === 'ADMIN',
+        isAdmin: userRole === 'ADMIN',
+        userRole,
+        userCohort,
+        selectedStore,
+        setSelectedStore,
         currentUser,
         loginSuccess,
         logout,
