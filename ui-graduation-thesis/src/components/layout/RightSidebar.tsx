@@ -1,8 +1,16 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { SidebarRightIcon, BookIcon, EyeIcon, DocumentIcon, ExternalLinkIcon } from '@/components/icons'
+import {
+  SidebarRightIcon,
+  BookIcon,
+  DownloadIcon,
+  EyeIcon,
+  DocumentIcon,
+  ExternalLinkIcon,
+} from '@/components/icons'
 import { useChat } from '@/context/ChatContext'
+import { downloadDocument } from '@/services/documentService'
 import type { SourceCitation } from '@/types'
 
 interface DocumentSourceGroup {
@@ -77,7 +85,11 @@ export function RightSidebar() {
     sources,
     selectedSourceIndex,
     setSelectedSourceIndex,
+    isAdmin,
   } = useChat()
+
+  const [downloadingDoc, setDownloadingDoc] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
 
   const activeIndex = sources[selectedSourceIndex] ? selectedSourceIndex : 0
   const selectedSource = sources[activeIndex]
@@ -91,6 +103,7 @@ export function RightSidebar() {
   )
 
   const handleSelectSource = (index: number) => {
+    setDownloadError(null)
     setSelectedSourceIndex(index)
     setRightSidebarTab('detail')
   }
@@ -296,17 +309,18 @@ export function RightSidebar() {
                         const shortDieu = shortDieus[idx]
                         const khoanRange = extractKhoanRange(chunk.source.text)
                         const isDupDieu = shortDieu ? (shortDieuCounts.get(shortDieu) ?? 0) > 1 : false
+                        const trangLabel = chunk.source.trang
                         const pillLabel =
                           !isDupDieu && shortDieu
                             ? shortDieu
-                            : khoanRange || `Đoạn ${idx + 1}`
+                            : [khoanRange, trangLabel].filter(Boolean).join(' · ') || `Đoạn ${idx + 1}`
 
                         return (
                           <button
                             key={chunk.source.id}
                             type="button"
                             title={
-                              [chunk.source.dieu, khoanRange].filter(Boolean).join(' · ') ||
+                              [trangLabel, chunk.source.dieu, khoanRange].filter(Boolean).join(' · ') ||
                               `Đoạn trích ${idx + 1}`
                             }
                             onClick={() => handleSelectSource(chunk.index)}
@@ -360,19 +374,54 @@ export function RightSidebar() {
               </div>
 
               {/* Footer */}
-              <div className="p-2.5 bg-surface border-t border-stroke flex items-center justify-between text-[11px] text-muted">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Đã xác thực bởi HSU RAG
-                </span>
-                <button
-                  type="button"
-                  className="text-fg hover:underline flex items-center gap-1 font-medium"
-                  onClick={() => setRightSidebarTab('sources')}
-                >
-                  <span>Xem nguồn khác</span>
-                  <ExternalLinkIcon className="w-3 h-3" />
-                </button>
+              <div className="p-2.5 bg-surface border-t border-stroke space-y-1.5 text-[11px] text-muted">
+                {downloadError && (
+                  <p role="alert" className="text-red-500 leading-snug">
+                    {downloadError}
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    Đã xác thực bởi HSU RAG
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {isAdmin &&
+                      selectedSource.documentId !== undefined &&
+                      Number.isFinite(Number(selectedSource.documentId)) && (
+                        <button
+                          type="button"
+                          disabled={downloadingDoc}
+                          onClick={async () => {
+                            const docId = Number(selectedSource.documentId)
+                            setDownloadingDoc(true)
+                            setDownloadError(null)
+                            try {
+                              await downloadDocument(docId, selectedSource.title)
+                            } catch (err) {
+                              setDownloadError(
+                                err instanceof Error ? err.message : 'Không thể tải tệp gốc.'
+                              )
+                            } finally {
+                              setDownloadingDoc(false)
+                            }
+                          }}
+                          className="text-fg hover:underline disabled:opacity-50 flex items-center gap-1 font-medium cursor-pointer"
+                        >
+                          <DownloadIcon className="w-3 h-3" />
+                          <span>{downloadingDoc ? 'Đang tải…' : 'Tải tệp gốc'}</span>
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      className="text-fg hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                      onClick={() => setRightSidebarTab('sources')}
+                    >
+                      <span>Xem nguồn khác</span>
+                      <ExternalLinkIcon className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

@@ -223,7 +223,8 @@ export async function askQuestionStream(
   callbacks: StreamCallbacks,
   top_k?: number,
   sessionId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  kho?: string
 ): Promise<void> {
   const { onSources, onDelta } = callbacks
   const url = buildAiUrl('/ask/stream')
@@ -239,6 +240,7 @@ export async function askQuestionStream(
         khoa: getKhoa(),
         ...(top_k !== undefined ? { top_k } : {}),
         ...(sessionId ? { session_id: sessionId } : {}),
+        ...(kho ? { kho } : {}),
       }),
     })
   } catch (err: unknown) {
@@ -601,13 +603,17 @@ export async function sendCallTurnAudio(
   audioBlob: Blob,
   filename = 'turn.webm',
   signal?: AbortSignal,
-  sessionId?: string | null
+  sessionId?: string | null,
+  kho?: string
 ): Promise<{ response: Response | null; action: string; sessionId: string | null }> {
   const formData = new FormData()
   formData.append('file', audioBlob, filename)
   const khoa = getKhoa()
   if (khoa !== undefined) {
     formData.append('khoa', String(khoa))
+  }
+  if (kho) {
+    formData.append('kho', kho)
   }
   if (sessionId) {
     formData.append('session_id', sessionId)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useChat } from '@/context/ChatContext'
 import {
   fetchCallGreetingAudio,
   playAudioResponseStream,
@@ -32,9 +33,15 @@ function computeMicDb(analyser: AnalyserNode, pcmData: Float32Array<ArrayBuffer>
 }
 
 export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
+  const { selectedStore } = useChat()
   const [phase, setPhase] = useState<CallPhase>('connecting')
   const [isMuted, setIsMuted] = useState(false)
   const [volumeLevel, setVolumeLevel] = useState(0)
+
+  const selectedStoreRef = useRef(selectedStore)
+  useEffect(() => {
+    selectedStoreRef.current = selectedStore
+  }, [selectedStore])
 
   const abortRef = useRef<AbortController | null>(null)
   const sessionIdRef = useRef<string | null>(null)
@@ -261,7 +268,8 @@ export function VoiceCallView({ onEndCall }: VoiceCallViewProps) {
           blob,
           `turn.${ext}`,
           turnController.signal,
-          sessionIdRef.current
+          sessionIdRef.current,
+          selectedStoreRef.current || undefined
         )
         if (!isMountedRef.current || turnController.signal.aborted) return
 

@@ -4,6 +4,7 @@ import { useChat } from '@/context/ChatContext'
 import {
   createAccount,
   fetchAccounts,
+  getRoleLabel,
   restoreAccount,
   softDeleteAccount,
   updateAccount,
@@ -124,7 +125,7 @@ export function AccountManagementView() {
       password: '',
       departmentId: acc.departmentId || 1,
       role: acc.role,
-      cohort: acc.cohort ? String(acc.cohort) : '',
+      cohort: acc.role === 'STUDENT' && acc.cohort ? String(acc.cohort) : '',
     })
     setDialog({ kind, account: acc })
   }
@@ -132,6 +133,28 @@ export function AccountManagementView() {
   const handleSubmitForm = async (e: FormEvent) => {
     e.preventDefault()
     if (!dialog || (dialog.kind !== 'create' && dialog.kind !== 'edit')) return
+
+    if (dialog.kind === 'create' && !formData.username.trim()) {
+      setModalError('Vui lòng nhập tên đăng nhập.')
+      return
+    }
+
+    const trimmedEmail = formData.email.trim()
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setModalError('Vui lòng nhập email hợp lệ.')
+      return
+    }
+
+    const trimmedCohort = formData.role === 'STUDENT' ? formData.cohort.trim() : ''
+    let cohort: number | undefined
+    if (trimmedCohort) {
+      const parsedCohort = Number(trimmedCohort)
+      if (!Number.isInteger(parsedCohort) || parsedCohort < 1990 || parsedCohort > 2100) {
+        setModalError('Khóa sinh viên phải là số nguyên từ 1990 đến 2100.')
+        return
+      }
+      cohort = parsedCohort
+    }
 
     const trimmedPassword = formData.password.trim()
     if (trimmedPassword && (trimmedPassword.length < 8 || trimmedPassword.length > 72)) {
@@ -141,11 +164,10 @@ export function AccountManagementView() {
 
     setModalError(null)
     setSubmitting(true)
-    const cohort = formData.cohort ? Number(formData.cohort) : undefined
     try {
       if (dialog.kind === 'edit') {
         const updatePayload: UpdateAccountInput = {
-          email: formData.email.trim(),
+          email: trimmedEmail,
           departmentId: formData.departmentId,
           position: dialog.account.position ?? '',
           role: formData.role,
@@ -159,7 +181,7 @@ export function AccountManagementView() {
       } else {
         const createPayload: CreateAccountInput = {
           username: formData.username.trim(),
-          email: formData.email.trim(),
+          email: trimmedEmail,
           password: trimmedPassword || '12345678',
           departmentId: formData.departmentId,
           role: formData.role,
@@ -413,9 +435,14 @@ export function AccountManagementView() {
                         </td>
                         <td>{acc.departmentName || `Phòng ban #${acc.departmentId}`}</td>
                         <td>
-                          <span className="status-badge status-badge--neutral">
-                            {acc.role}
+                          <span className="status-badge status-badge--neutral" title={acc.role}>
+                            {getRoleLabel(acc.role)}
                           </span>
+                          {acc.role === 'STUDENT' && acc.cohort && (
+                            <span className="block text-xs text-muted mt-0.5">
+                              Khóa {acc.cohort}
+                            </span>
+                          )}
                         </td>
                         <td>
                           {acc.isActive ? (
@@ -514,12 +541,12 @@ export function AccountManagementView() {
           </p>
 
           {modalError && (
-            <div role="alert" className="notice-banner notice-banner--error mb-4">
+            <div id="acc-form-error" role="alert" className="notice-banner notice-banner--error mb-4">
               {modalError}
             </div>
           )}
 
-          <form onSubmit={handleSubmitForm}>
+          <form onSubmit={handleSubmitForm} noValidate>
             <fieldset disabled={submitting || isReadOnly} className="border-0 p-0 m-0 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -534,6 +561,8 @@ export function AccountManagementView() {
                     placeholder="VD: nguyenvana"
                     value={formData.username}
                     onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                    aria-invalid={Boolean(modalError && dialog.kind === 'create' && !formData.username.trim()) || undefined}
+                    aria-describedby={modalError ? 'acc-form-error' : undefined}
                     className="field-input"
                   />
                 </div>
@@ -549,6 +578,8 @@ export function AccountManagementView() {
                     placeholder="a.nguyen@hoasen.edu.vn"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    aria-invalid={Boolean(modalError && (!formData.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim()))) || undefined}
+                    aria-describedby={modalError ? 'acc-form-error' : undefined}
                     className="field-input"
                   />
                 </div>
@@ -578,7 +609,14 @@ export function AccountManagementView() {
                   <select
                     id="acc-role"
                     value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRoleType })}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRoleType
+                      setFormData({
+                        ...formData,
+                        role: nextRole,
+                        cohort: nextRole === 'STUDENT' ? formData.cohort : '',
+                      })
+                    }}
                     className="select-control"
                   >
                     {ROLES.map((role) => (
@@ -598,9 +636,12 @@ export function AccountManagementView() {
                     type="number"
                     min={1990}
                     max={2100}
-                    placeholder="VD: 2023"
+                    disabled={formData.role !== 'STUDENT'}
+                    placeholder={formData.role === 'STUDENT' ? 'VD: 2023' : 'Chỉ áp dụng cho Sinh viên'}
                     value={formData.cohort}
                     onChange={(e) => setFormData({ ...formData, cohort: e.target.value })}
+                    aria-invalid={Boolean(modalError && formData.role === 'STUDENT' && formData.cohort.trim() && (!Number.isInteger(Number(formData.cohort.trim())) || Number(formData.cohort.trim()) < 1990 || Number(formData.cohort.trim()) > 2100)) || undefined}
+                    aria-describedby={modalError ? 'acc-form-error' : undefined}
                     className="field-input"
                   />
                 </div>

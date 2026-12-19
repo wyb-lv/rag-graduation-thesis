@@ -22,6 +22,10 @@ export const STORES = [
   { code: 'nghiep_vu_noi_bo', name: 'Nghiệp vụ nội bộ' },
 ]
 
+export function getStoreName(code?: string): string {
+  return STORES.find((s) => s.code === code)?.name ?? 'Chưa phân kho'
+}
+
 function formatFileSize(bytes?: number | string): string {
   if (typeof bytes === 'string') return bytes
   if (typeof bytes !== 'number' || Number.isNaN(bytes)) return '—'
@@ -84,6 +88,35 @@ export async function fetchDocumentText(id: number): Promise<string> {
     return `❌ Quét OCR thất bại: ${data.ocrError || 'Không thể đọc tệp tin'}`
   }
   return 'Tài liệu không có văn bản trích xuất.'
+}
+
+function parseFileName(disposition: string | null, fallback: string): string {
+  if (!disposition) return fallback
+  const utf8Match = disposition.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\n]+)/i)
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''))
+    } catch {
+      // Fallback sang thuộc tính filename chuẩn nếu chuỗi percent-encoding hỏng
+    }
+  }
+  const plainMatch = disposition.match(/filename\s*=\s*"?([^";\n]+)"?/i)
+  return plainMatch?.[1]?.trim() || fallback
+}
+
+export async function downloadDocument(id: number, fallbackFileName = 'document'): Promise<void> {
+  const res = await request(`/download/${id}`)
+  const fileName = parseFileName(res.headers.get('Content-Disposition'), fallbackFileName)
+  const blob = await res.blob()
+  const blobUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = blobUrl
+  link.download = fileName
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
 }
 
 export async function changeDocumentStore(id: number, store: string): Promise<void> {
